@@ -1,0 +1,118 @@
+name: Build Android APK - BLU M10L Plus (PowerVR GE8300 / 3GB RAM)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-blu-m10l:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Node.js y Java 21
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 3. Preparar Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+
+      - name: 4. Crear carpeta web mínima
+        run: |
+          mkdir -p www
+          echo "<html><body style='background:#000;color:#fff'>Cargando Sonic The Fighters...</body></html>" > www/index.html
+
+      - name: 5. Configurar Capacitor apuntando a arcade.sonicthefighte.rs
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npx cap init "Sonic The Fighters" "com.velquiquiros.sonicthefighters.blu" --web-dir www
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.velquiquiros.sonicthefighters.blu",
+            "appName": "Sonic The Fighters",
+            "webDir": "www",
+            "server": {
+              "url": "https://sonicthefighte.rs",
+              "cleartext": false,
+              "allowNavigation": ["arcade.sonicthefighte.rs", "*.sonicthefighte.rs", "*.twitch.tv"]
+            },
+            "android": {
+              "captureInput": true,
+              "webContentsDebuggingEnabled": false
+            }
+          }
+          EOF
+          npx cap add android
+
+      - name: 6. Ajustar WebView y memoria para Unisoc T310 / PowerVR GE8300
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
+          sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
+
+          BUILD_GRADLE="android/app/build.gradle"
+          sed -i '/defaultConfig {/a \        ndk {\n            abiFilters "arm64-v8a"\n        }' $BUILD_GRADLE
+
+          MAIN_ACTIVITY="android/app/src/main/java/com/velquiquiros/sonicthefighters/blu/MainActivity.java"
+          mkdir -p $(dirname $MAIN_ACTIVITY)
+          cat << 'EOF' > $MAIN_ACTIVITY
+          package com.velquiquiros.sonicthefighters.blu;
+
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                  );
+                  WebView webView = getBridge().getWebView();
+                  if (webView != null) {
+                      webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                      WebSettings settings = webView.getSettings();
+                      settings.setJavaScriptEnabled(true);
+                      settings.setDomStorageEnabled(true);
+                      settings.setDatabaseEnabled(true);
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                      settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
+                  }
+              }
+          }
+          EOF
+
+      - name: 7. Compilar APK
+        run: |
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: 8. Subir APK para BLU M10L Plus
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic_the_fighters_BLU_M10L_Plus
+          path: android/app/build/outputs/apk/debug/app-debug.apk
