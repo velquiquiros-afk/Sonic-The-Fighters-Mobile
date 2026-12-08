@@ -33,7 +33,7 @@ jobs:
           mkdir -p www
           echo "<html><body style='background:#000;color:#fff'>Cargando Sonic The Fighters...</body></html>" > www/index.html
 
-      - name: 5. Configurar Capacitor apuntando a arcade.sonicthefighte.rs
+      - name: 5. Configurar Capacitor apuntando al emulador oficial
         run: |
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
@@ -44,9 +44,13 @@ jobs:
             "appName": "Sonic The Fighters",
             "webDir": "www",
             "server": {
-              "url": "https://sonicthefighte.rs",
+              "url": "https://arcade.sonicthefighte.rs/?game=sfight&profile=sfight_console",
               "cleartext": false,
-              "allowNavigation": ["arcade.sonicthefighte.rs", "*.sonicthefighte.rs", "*.twitch.tv"]
+              "allowNavigation": [
+                "arcade.sonicthefighte.rs",
+                "*.sonicthefighte.rs",
+                "*.twitch.tv"
+              ]
             },
             "android": {
               "captureInput": true,
