@@ -47,6 +47,7 @@ jobs:
             });
 
             win.loadURL('https://sonicthefighte.rs');
+
           }
 
           app.whenReady().then(createWindow);
