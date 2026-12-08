@@ -18,38 +18,37 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 3. Configurar Java 17 (Requerido por Gradle/Android)
+      - name: 3. Configurar Java 21 (Requerido por Capacitor y Gradle)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: 4. Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: 4. Verificar Android SDK y NDK preinstalados
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
       - name: 5. Preparar archivos web (www)
         run: |
           mkdir -p www
           cp Index.html www/index.html
-          cp sfight.zip www/
+          cp -f sfight.zip www/ || true
 
       - name: 6. Inicializar proyecto Capacitor y plataforma Android
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "Sonic The Fighters" "com.velquiquiros.sonicthefighters" --web-dir www
           npx cap add android
 
       - name: 7. Optimizar AndroidManifest y Gradle para Mali-G57 MC2
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
-          # Activar aceleración por hardware y solicitar alto rendimiento gráfico
           sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
-          
-          # Configurar orientación horizontal (landscape) ideal para arcade/peleas
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
 
-          # Configurar ABI split para compilar solo ARM64 (arquitectura nativa de chips con Mali-G57)
           BUILD_GRADLE="android/app/build.gradle"
           sed -i '/defaultConfig {/a \        ndk {\n            abiFilters "arm64-v8a"\n        }' $BUILD_GRADLE
 
