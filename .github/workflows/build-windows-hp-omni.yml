@@ -46,7 +46,7 @@ jobs:
               }
             });
 
-            win.loadURL('https://sonicthefighte.rs');
+            win.loadURL('https://arcade.sonicthefighte.rs/?game=sfight&profile=sfight_console');
 
           }
 
