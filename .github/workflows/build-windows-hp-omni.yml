@@ -1,0 +1,71 @@
+name: Build Windows EXE - HP Omni Pro 110 (Intel GMA X4500)
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-hp-omni-110:
+    runs-on: windows-latest
+
+    steps:
+      - name: 1. Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 3. Crear aplicación Electron optimizada para Intel GMA X4500
+        run: |
+          mkdir app-win
+          cd app-win
+          npm init -y
+          npm install --save-dev electron@28 electron-packager
+
+          cat << 'EOF' > main.js
+          const { app, BrowserWindow } = require('electron');
+
+          // Banderas críticas para evitar bloqueo de WebGL en Intel GMA X4500 y ahorrar RAM
+          app.commandLine.appendSwitch('ignore-gpu-blocklist');
+          app.commandLine.appendSwitch('enable-gpu-rasterization');
+          app.commandLine.appendSwitch('enable-zero-copy');
+          app.commandLine.appendSwitch('js-flags', '--max-old-space-size=1024');
+
+          function createWindow() {
+            const win = new BrowserWindow({
+              width: 1280,
+              height: 720,
+              autoHideMenuBar: true,
+              backgroundColor: '#000000',
+              webPreferences: {
+                nodeIntegration: false,
+                contextIsolation: true
+              }
+            });
+
+            win.loadURL('https://sonicthefighte.rs');
+          }
+
+          app.whenReady().then(createWindow);
+          app.on('window-all-closed', () => app.quit());
+          EOF
+
+          node -e "
+            const pkg = require('./package.json');
+            pkg.main = 'main.js';
+            require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          "
+
+      - name: 4. Empaquetar ejecutable portable para Windows (x64)
+        run: |
+          cd app-win
+          npx electron-packager . "SonicTheFighters" --platform=win32 --arch=x64 --out=dist --asar
+
+      - name: 5. Subir versión Windows como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sonic_The_Fighters_HP_Omni_Pro_110_Win64
+          path: app-win/dist/SonicTheFighters-win32-x64
