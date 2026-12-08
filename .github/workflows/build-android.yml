@@ -1,4 +1,4 @@
-name: Build Android APK (Mali-G57 MC2 Optimized)
+name: Build Android APK - Sonic The Fighters (Web Wrapper Mali-G57)
 
 on:
   push:
@@ -18,39 +18,126 @@ jobs:
         with:
           node-version: '20'
 
-      - name: 3. Configurar Java 21 (Requerido por Capacitor y Gradle)
+      - name: 3. Configurar Java 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: 4. Verificar Android SDK y NDK preinstalados
+      - name: 4. Verificar Android SDK preinstalado
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
           echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
 
-      - name: 5. Preparar archivos web (www)
+      - name: 5. Crear pantalla de carga local (fallback)
         run: |
           mkdir -p www
-          cp Index.html www/index.html
-          cp -f sfight.zip www/ || true
+          cat << 'EOF' > www/index.html
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+            <style>
+              body { background: #000; color: #fff; font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+            </style>
+          </head>
+          <body>
+            <p>Conectando con arcade.sonicthefighte.rs...</p>
+          </body>
+          </html>
+          EOF
 
-      - name: 6. Inicializar proyecto Capacitor y plataforma Android
+      - name: 6. Inicializar Capacitor apuntando a la web oficial
         run: |
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "Sonic The Fighters" "com.velquiquiros.sonicthefighters" --web-dir www
+          
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.velquiquiros.sonicthefighters",
+            "appName": "Sonic The Fighters",
+            "webDir": "www",
+            "server": {
+              "url": "https://arcade.sonicthefighte.rs/?game=sfight&profile=sfight_console",
+              "cleartext": false,
+              "allowNavigation": [
+                "arcade.sonicthefighte.rs",
+                "*.sonicthefighte.rs",
+                "*.twitch.tv"
+              ]
+            },
+            "android": {
+              "allowMixedContent": false,
+              "captureInput": true,
+              "webContentsDebuggingEnabled": false
+            }
+          }
+          EOF
           npx cap add android
 
-      - name: 7. Optimizar AndroidManifest y Gradle para Mali-G57 MC2
+      - name: 7. Optimizar AndroidManifest, WebView y Gradle para Mali-G57 MC2
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
+          # Aceleración por hardware y memoria amplia para WebAssembly + ROM
           sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
+          # Pantalla horizontal fija para controles táctiles/mando
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
 
+          # Compilar únicamente para procesadores de 64 bits (arquitectura nativa de Mali-G57)
           BUILD_GRADLE="android/app/build.gradle"
           sed -i '/defaultConfig {/a \        ndk {\n            abiFilters "arm64-v8a"\n        }' $BUILD_GRADLE
+
+          # Configurar MainActivity para pantalla completa inmersiva y máximo rendimiento WebGL
+          MAIN_ACTIVITY="android/app/src/main/java/com/velquiquiros/sonicthefighters/MainActivity.java"
+          cat << 'EOF' > $MAIN_ACTIVITY
+          package com.velquiquiros.sonicthefighters;
+
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+              }
+
+              @Override
+              public void onStart() {
+                  super.onStart();
+                  hideSystemUI();
+                  WebView webView = getBridge().getWebView();
+                  if (webView != null) {
+                      webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                      WebSettings settings = webView.getSettings();
+                      settings.setJavaScriptEnabled(true);
+                      settings.setDomStorageEnabled(true);
+                      settings.setDatabaseEnabled(true);
+                      settings.setMediaPlaybackRequiresUserGesture(false);
+                      settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  }
+              }
+
+              private void hideSystemUI() {
+                  View decorView = getWindow().getDecorView();
+                  decorView.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                      | View.SYSTEM_UI_FLAG_FULLSCREEN
+                  );
+              }
+          }
+          EOF
 
       - name: 8. Sincronizar y compilar APK Debug
         run: |
@@ -59,8 +146,9 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug
 
-      - name: 9. Subir APK generado como artefacto
+      - name: 9. Subir APK como artefacto descargable
         uses: actions/upload-artifact@v4
         with:
           name: sonic_the_fighters_mali_g57
           path: android/app/build/outputs/apk/debug/app-debug.apk
+
