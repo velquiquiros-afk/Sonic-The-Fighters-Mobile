@@ -20,12 +20,12 @@ jobs:
 
       - name: 3. Crear aplicación Electron optimizada para Intel GMA X4500
         run: |
-          mkdir app-win
-          cd app-win
+          New-Item -ItemType Directory -Force -Path app-win
+          Set-Location app-win
           npm init -y
           npm install --save-dev electron@28 electron-packager
 
-          cat << 'EOF' > main.js
+          @'
           const { app, BrowserWindow } = require('electron');
 
           // Banderas críticas para evitar bloqueo de WebGL en Intel GMA X4500 y ahorrar RAM
@@ -51,17 +51,13 @@ jobs:
 
           app.whenReady().then(createWindow);
           app.on('window-all-closed', () => app.quit());
-          EOF
+          '@ | Out-File -FilePath main.js -Encoding utf8
 
-          node -e "
-            const pkg = require('./package.json');
-            pkg.main = 'main.js';
-            require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-          "
+          node -e "const pkg = require('./package.json'); pkg.main = 'main.js'; require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));"
 
       - name: 4. Empaquetar ejecutable portable para Windows (x64)
         run: |
-          cd app-win
+          Set-Location app-win
           npx electron-packager . "SonicTheFighters" --platform=win32 --arch=x64 --out=dist --asar
 
       - name: 5. Subir versión Windows como artefacto
