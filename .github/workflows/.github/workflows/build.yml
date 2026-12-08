@@ -1,0 +1,171 @@
+name: Build Nokia Asha 205 JAR (Single File)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-j2me:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          java-version: '8'
+          distribution: 'temurin'
+
+      - name: Generate Project Files & Download J2ME Libs
+        run: |
+          mkdir -p src libs build/classes dist
+          
+          # Descargar librerías oficiales de MicroEmulator (MIDP 2.0 / CLDC 1.1)
+          curl -L -o libs/cldcapi11.jar https://maven.org
+          curl -L -o libs/midpapi20.jar https://maven.org
+
+          # Crear MANIFEST.MF limitado para Nokia Asha 205 (320x240)
+          cat << 'EOF' > MANIFEST.MF
+          Manifest-Version: 1.0
+          MIDlet-Name: Sonic The Fighters Mini
+          MIDlet-Version: 1.0.0
+          MIDlet-Vendor: CustomPort
+          MIDlet-1: Sonic Fighters, , SonicFightersMIDlet
+          MicroEdition-Profile: MIDP-2.0
+          MicroEdition-Configuration: CLDC-1.1
+          Nokia-MIDlet-Original-Display-Size: 320,240
+          Nokia-MIDlet-Target-Display-Size: 320,240
+          EOF
+
+          # Crear código fuente Java ME limitado a 20 FPS y bajo consumo de RAM
+          cat << 'EOF' > src/SonicFightersMIDlet.java
+          import javax.microedition.midlet.*;
+          import javax.microedition.lcdui.*;
+          import javax.microedition.lcdui.game.*;
+
+          public class SonicFightersMIDlet extends MIDlet {
+              private FightCanvas canvas;
+
+              public void startApp() {
+                  if (canvas == null) {
+                      canvas = new FightCanvas();
+                      Display.getDisplay(this).setCurrent(canvas);
+                      new Thread(canvas).start();
+                  }
+              }
+
+              public void pauseApp() {}
+
+              public void destroyApp(boolean unconditional) {
+                  if (canvas != null) canvas.stop();
+              }
+
+              class FightCanvas extends GameCanvas implements Runnable {
+                  private boolean running = true;
+                  private final int W = 320, H = 240, FLOOR = 200;
+                  private int sX = 60, sY = FLOOR, sVY = 0, sHP = 100, sAtk = 0;
+                  private boolean sGround = true;
+                  private int kX = 220, kY = FLOOR, kHP = 100, kAtk = 0, aiCD = 0;
+
+                  public FightCanvas() {
+                      super(true);
+                      setFullScreenMode(true);
+                  }
+
+                  public void stop() { running = false; }
+
+                  public void run() {
+                      Graphics g = getGraphics();
+                      while (running) {
+                          long start = System.currentTimeMillis();
+                          update();
+                          render(g);
+                          flushGraphics();
+                          long elapsed = System.currentTimeMillis() - start;
+                          if (elapsed < 50) {
+                              try { Thread.sleep(50 - elapsed); } catch (Exception e) {}
+                          }
+                      }
+                  }
+
+                  private void update() {
+                      int keys = getKeyStates();
+                      if (sHP <= 0 || kHP <= 0) {
+                          if ((keys & FIRE_PRESSED) != 0) {
+                              sHP = 100; kHP = 100; sX = 60; kX = 220;
+                          }
+                          return;
+                      }
+                      if ((keys & LEFT_PRESSED) != 0 && sX > 10) sX -= 5;
+                      if ((keys & RIGHT_PRESSED) != 0 && sX < W - 40) sX += 5;
+                      if ((keys & UP_PRESSED) != 0 && sGround) { sVY = -14; sGround = false; }
+                      if ((keys & FIRE_PRESSED) != 0 && sAtk == 0) {
+                          sAtk = 6;
+                          if (Math.abs(sX - kX) < 38 && Math.abs(sY - kY) < 30) {
+                              kHP = Math.max(0, kHP - 10);
+                              kX = Math.min(W - 40, kX + 15);
+                          }
+                      }
+                      if (!sGround) {
+                          sY += sVY; sVY += 2;
+                          if (sY >= FLOOR) { sY = FLOOR; sGround = true; }
+                      }
+                      if (sAtk > 0) sAtk--;
+
+                      if (aiCD > 0) aiCD--;
+                      else {
+                          if (kX > sX + 32) kX -= 3;
+                          else if (kX < sX - 32) kX += 3;
+                          else if (kAtk == 0) {
+                              kAtk = 8; aiCD = 15;
+                              if (Math.abs(sX - kX) < 36 && Math.abs(sY - kY) < 30) {
+                                  sHP = Math.max(0, sHP - 8);
+                                  sX = Math.max(10, sX - 12);
+                              }
+                          }
+                      }
+                      if (kAtk > 0) kAtk--;
+                  }
+
+                  private void render(Graphics g) {
+                      g.setColor(0x1A237E); g.fillRect(0, 0, W, FLOOR);
+                      g.setColor(0x388E3C); g.fillRect(0, FLOOR, W, H - FLOOR);
+
+                      g.setColor(0xFFFFFF); g.drawRect(10, 10, 120, 12);
+                      g.setColor(0x2196F3); g.fillRect(11, 11, (sHP * 118) / 100, 10);
+
+                      g.setColor(0xFFFFFF); g.drawRect(190, 10, 120, 12);
+                      g.setColor(0xF44336); g.fillRect(191, 11, (kHP * 118) / 100, 10);
+
+                      g.setColor(0x00B0FF); g.fillRect(sX, sY - 35, 24, 35);
+                      if (sAtk > 0) { g.setColor(0xFFEB3B); g.fillRect(sX + 24, sY - 25, 16, 10); }
+
+                      g.setColor(0xD50000); g.fillRect(kX, kY - 35, 24, 35);
+                      if (kAtk > 0) { g.setColor(0xFF9800); g.fillRect(kX - 16, kY - 25, 16, 10); }
+
+                      if (sHP <= 0 || kHP <= 0) {
+                          g.setColor(0x000000); g.fillRect(60, 90, 200, 50);
+                          g.setColor(0xFFFFFF);
+                          String msg = (kHP <= 0) ? "SONIC WINS! (Press Fire)" : "KNUCKLES WINS! (Press Fire)";
+                          g.drawString(msg, W / 2, 110, Graphics.HCENTER | Graphics.TOP);
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Compile and Package JAR/JAD
+        run: |
+          javac -source 1.3 -target 1.3 \
+            -bootclasspath libs/cldcapi11.jar:libs/midpapi20.jar \
+            -d build/classes src/SonicFightersMIDlet.java
+          jar cfm dist/SonicFightersAsha205.jar MANIFEST.MF -C build/classes .
+          JAR_SIZE=$(wc -c < dist/SonicFightersAsha205.jar | tr -d ' ')
+          cat MANIFEST.MF > dist/SonicFightersAsha205.jad
+          echo "MIDlet-Jar-Size: $JAR_SIZE" >> dist/SonicFightersAsha205.jad
+          echo "MIDlet-Jar-URL: SonicFightersAsha205.jar" >> dist/SonicFightersAsha205.jad
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicFighters-Nokia-Asha-205
+          path: dist/
