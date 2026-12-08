@@ -9,19 +9,23 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     steps:
-      - name: Set up Node.js & Java 17
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure Pre-installed Android SDK
+        run: |
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build Capacitor & Inject WebGL Hijacker
         run: |
@@ -29,14 +33,13 @@ jobs:
           cd app-build
 
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
 
           echo "<html><body style='background:#000'></body></html>" > www/index.html
 
           npx cap init "Sonic Fighters Turbo" "com.velquiquiros.sonicthefighters" --web-dir=www
           npx cap add android
 
-          # Configurar Capacitor para cargar directamente la URL del juego
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.velquiquiros.sonicthefighters",
@@ -50,7 +53,6 @@ jobs:
           EOF
           npx cap sync android
 
-          # Inyectar MainActivity.java con parcheo de WebGL en tiempo real y prioridad de GPU
           MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
           cat << 'EOF' > "$MAIN_ACT"
           package com.velquiquiros.sonicthefighters;
@@ -70,7 +72,6 @@ jobs:
               public void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
-                  // Mantener pantalla encendida y modo inmersivo total
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                   getWindow().getDecorView().setSystemUiVisibility(
                       View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -92,10 +93,8 @@ jobs:
                   settings.setJavaScriptEnabled(true);
                   settings.setDomStorageEnabled(true);
                   settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-                  settings.setRenderPriority(WebSettings.RenderPriority.HIGH);
                   settings.setMediaPlaybackRequiresUserGesture(false);
 
-                  // Inyectar script de ultra-rendimiento antes de que cargue el emulador
                   final String turboScript =
                       "(function() {" +
                       "  Object.defineProperty(window, 'devicePixelRatio', { get: function() { return 1; } });" +
@@ -128,24 +127,22 @@ jobs:
           }
           EOF
 
-          # Optimizar AndroidManifest.xml (Landscape fijo + Hardware Accelerated)
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           sed -i 's/<application/<application android:hardwareAccelerated="true"/g' $MANIFEST
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
 
-          # Compilar únicamente para la arquitectura 64-bit del Unisoc T310
+          # Filtrar librerías sin usar el bloque ndk que causaba el error
           GRADLE="android/app/build.gradle"
-          sed -i '/defaultConfig {/a \        ndk { abiFilters "arm64-v8a" }' $GRADLE
+          sed -i '/android {/a \    packagingOptions { jniLibs { excludes += ["**/x86/**", "**/x86_64/**", "**/armeabi-v7a/**"] } }' $GRADLE
 
       - name: Build Hyper-Fluid APK
         run: |
           cd app-build/android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SonicFighters-HYPER-FLUIDO-BLU-M10L
           path: app-build/android/app/build/outputs/apk/debug/app-debug.apk
-
