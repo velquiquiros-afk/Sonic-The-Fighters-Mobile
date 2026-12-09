@@ -120,31 +120,37 @@ jobs:
           cat << 'EOF' > build/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://android.com"
-              package="com.velquiquiros.stf"
-              android:versionCode="2"
-              android:versionName="1.1">
-              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-feature android:glEsVersion="0x00030002" android:required="true" />
-              <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
-              <application
-                  android:label="Sonic the Fighters"
-                  android:hardwareAccelerated="true"
-                  android:largeHeap="true"
-                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-                  <activity
-                      android:name=".MainActivity"
-                      android:exported="true"
-                      android:screenOrientation="sensorLandscape"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
+          package="com.velquiquiros.stf"
+          android:versionCode="1"
+          android:versionName="1.0">
+
+          <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+          <uses-feature android:glEsVersion="0x00030000" android:required="true" />
+          <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+          <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+          <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+
+          <application
+          android:label="Sonic The Fighters"
+          android:hasCode="true"
+          android:allowBackup="true">
+
+          <activity
+            android:name=".MainActivity"
+            android:label="Sonic The Fighters"
+            android:exported="true"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            </activity>
+
+            </application>
+            </manifest>
+            EOF
+
 
           cat << 'EOF' > build/src/com/velquiquiros/stf/MainActivity.java
           package com.velquiquiros.stf;
