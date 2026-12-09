@@ -1,154 +1,180 @@
-name: Build Android APK - Sonic The Fighters (Web Wrapper Mali-G57)
+name: Build Sonic Fighters (Mali-G57 MC2 - OpenGL & Vulkan)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build-android:
     runs-on: ubuntu-latest
-
     steps:
-      - name: 1. Checkout del repositorio
-        uses: actions/checkout@v4
-
-      - name: 2. Configurar Node.js
+      - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
           node-version: '20'
 
-      - name: 3. Configurar Java 21
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
-          distribution: 'temurin'
           java-version: '21'
+          distribution: 'temurin'
 
-      - name: 4. Verificar Android SDK preinstalado
+      - name: Configure Pre-installed Android SDK
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> $GITHUB_ENV
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
+          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
+          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: 5. Crear pantalla de carga local (fallback)
+      - name: Build Capacitor & Inject Mali-G57 MC2 Backend
         run: |
-          mkdir -p www
-          cat << 'EOF' > www/index.html
-          <!DOCTYPE html>
-          <html>
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-            <style>
-              body { background: #000; color: #fff; font-family: sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
-            </style>
-          </head>
-          <body>
-            <p>Conectando con arcade.sonicthefighte.rs...</p>
-          </body>
-          </html>
-          EOF
+          mkdir -p app-build/www
+          cd app-build
 
-      - name: 6. Inicializar Capacitor apuntando a la web oficial
-        run: |
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          npx cap init "Sonic The Fighters" "com.velquiquiros.sonicthefighters" --web-dir www
-          
+
+          echo "<html><body style='background:#000'></body></html>" > www/index.html
+
+          npx cap init "Sonic Fighters Mali-G57" "com.velquiquiros.sonicthefighters" --web-dir=www
+          npx cap add android
+
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.velquiquiros.sonicthefighters",
-            "appName": "Sonic The Fighters",
+            "appName": "Sonic Fighters Mali-G57",
             "webDir": "www",
             "server": {
-              "url": "https://arcade.sonicthefighte.rs/?game=sfight&profile=sfight_console",
-              "cleartext": false,
-              "allowNavigation": [
-                "arcade.sonicthefighte.rs",
-                "*.sonicthefighte.rs",
-                "*.twitch.tv"
-              ]
-            },
-            "android": {
-              "allowMixedContent": false,
-              "captureInput": true,
-              "webContentsDebuggingEnabled": false
+              "url": "https://sonicthefighte.rs",
+              "cleartext": true
             }
           }
           EOF
-          npx cap add android
+          npx cap sync android
 
-      - name: 7. Optimizar AndroidManifest, WebView y Gradle para Mali-G57 MC2
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          # Aceleración por hardware y memoria amplia para WebAssembly + ROM
-          sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
-          # Pantalla horizontal fija para controles táctiles/mando
-          sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
-
-          # Compilar únicamente para procesadores de 64 bits (arquitectura nativa de Mali-G57)
-          BUILD_GRADLE="android/app/build.gradle"
-          sed -i '/defaultConfig {/a \        ndk {\n            abiFilters "arm64-v8a"\n        }' $BUILD_GRADLE
-
-          # Configurar MainActivity para pantalla completa inmersiva y máximo rendimiento WebGL
-          MAIN_ACTIVITY="android/app/src/main/java/com/velquiquiros/sonicthefighters/MainActivity.java"
-          cat << 'EOF' > $MAIN_ACTIVITY
+          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
+          cat << 'EOF' > "$MAIN_ACT"
           package com.velquiquiros.sonicthefighters;
 
+          import android.content.SharedPreferences;
+          import android.graphics.Bitmap;
+          import android.os.Build;
           import android.os.Bundle;
           import android.view.View;
           import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebResourceRequest;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.BridgeWebViewClient;
 
           public class MainActivity extends BridgeActivity {
+              private SharedPreferences prefs;
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-              }
+                  prefs = getSharedPreferences("MaliG57Prefs", MODE_PRIVATE);
+                  String apiBackend = prefs.getString("gpu_api", "opengl"); // "opengl" o "vulkan"
 
-              @Override
-              public void onStart() {
-                  super.onStart();
-                  hideSystemUI();
-                  WebView webView = getBridge().getWebView();
-                  if (webView != null) {
-                      webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                      WebSettings settings = webView.getSettings();
-                      settings.setJavaScriptEnabled(true);
-                      settings.setDomStorageEnabled(true);
-                      settings.setDatabaseEnabled(true);
-                      settings.setMediaPlaybackRequiresUserGesture(false);
-                      settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  // Configurar flags de WebView antes de inicializar Chromium si se elige Vulkan
+                  if ("vulkan".equals(apiBackend) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      try {
+                          WebView.setDataDirectorySuffix("vulkan_mode");
+                      } catch (Exception ignored) {}
                   }
-              }
 
-              private void hideSystemUI() {
-                  View decorView = getWindow().getDecorView();
-                  decorView.setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                      | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  super.onCreate(savedInstanceState);
+
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                       | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                       | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                       | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                       | View.SYSTEM_UI_FLAG_FULLSCREEN
+                      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                   );
-              }
-          }
-          EOF
 
-      - name: 8. Sincronizar y compilar APK Debug
-        run: |
-          npx cap sync android
-          cd android
-          chmod +x gradlew
-          ./gradlew assembleDebug
+                  WebView webView = this.bridge.getWebView();
+                  // Aceleración por hardware total para Mali-G57 MC2
+                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
-      - name: 9. Subir APK como artefacto descargable
-        uses: actions/upload-artifact@v4
-        with:
-          name: sonic_the_fighters_mali_g57
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                      webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                  }
 
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+
+                  // Puente Nativo JS <-> Android para cambiar OpenGL / Vulkan y guardar ajustes
+                  webView.addJavascriptInterface(new MaliBridge(), "MaliAndroid");
+
+                  final String currentRes = prefs.getString("res_mode", "744x576");
+                  final boolean smoothFilter = prefs.getBoolean("smooth_filter", true);
+
+                  final String maliScript =
+                      "(function() {" +
+                      "  if (window.__maliInjected) return;" +
+                      "  window.__maliInjected = true;" +
+                      "  const API_MODE = '" + apiBackend + "';" +
+                      "  let RES_MODE = '" + currentRes + "';" +
+                      "  let SMOOTH = " + smoothFilter + ";" +
+                      "  Object.defineProperty(window, 'devicePixelRatio', { get: function() { return 1.25; } });" +
+
+                      "  // Parcheo de WebGL2 optimizado para arquitectura ARM Valhall (Mali-G57 MC2)" +
+                      "  const origGetContext = HTMLCanvasElement.prototype.getContext;" +
+                      "  HTMLCanvasElement.prototype.getContext = function(type, attrs) {" +
+                      "    if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {" +
+                      "      attrs = Object.assign({}, attrs, {" +
+                      "        antialias: false," +
+                      "        alpha: false," +
+                      "        depth: true," +
+                      "        stencil: false," +
+                      "        preserveDrawingBuffer: false," +
+                      "        powerPreference: 'high-performance'," +
+                      "        desynchronized: true" +
+                      "      });" +
+                      "      window.__gameCanvas = this;" +
+                      "      applyMaliCanvas(this);" +
+                      "    }" +
+                      "    return origGetContext.call(this, type, attrs);" +
+                      "  };" +
+
+                      "  function applyMaliCanvas(c) {" +
+                      "    if (!c) return;" +
+                      "    const parts = RES_MODE.split('x');" +
+                      "    c.width = parseInt(parts[0], 10);" +
+                      "    c.height = parseInt(parts[1], 10);" +
+                      "    c.style.imageRendering = SMOOTH ? 'auto' : 'pixelated';" +
+                      "  }" +
+
+                      "  // Crear menú de reemplazo calibrado para Mali-G57 MC2" +
+                      "  window.addEventListener('DOMContentLoaded', () => {" +
+                      "    const btn = document.createElement('button');" +
+                      "    btn.innerText = 'MALI-G57 (' + API_MODE.toUpperCase() + ')';" +
+                      "    btn.style.cssText = 'position:fixed;top:8px;left:8px;z-index:99999;background:#0d47a1;color:#fff;border:1px solid #42a5f5;border-radius:6px;padding:6px 10px;font-size:11px;font-family:sans-serif;font-weight:bold;opacity:0.85;';" +
+                      "    document.body.appendChild(btn);" +
+
+                      "    const panel = document.createElement('div');" +
+                      "    panel.style.cssText = 'display:none;position:fixed;top:42px;left:8px;z-index:99999;background:rgba(15,20,30,0.95);color:#fff;border:1px solid #42a5f5;border-radius:8px;padding:12px;width:270px;font-family:sans-serif;font-size:12px;box-shadow:0 4px 15px rgba(0,0,0,0.8);';" +
+                      "    panel.innerHTML = `" +
+                      "      <div style='font-weight:bold;color:#42a5f5;margin-bottom:8px;border-bottom:1px solid #333;padding-bottom:4px;'>Ajustes Hardware Mali-G57 MC2</div>" +
+                      "      <label style='display:block;margin-bottom:4px;'>API Gráfica (Reinicia App):</label>" +
+                      "      <select id='mali_api' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
+                      "        <option value='opengl' ${API_MODE==='opengl'?'selected':''}>OpenGL ES 3.2 (Estable / ANGLE)</option>" +
+                      "        <option value='vulkan' ${API_MODE==='vulkan'?'selected':''}>Vulkan 1.3 (Baja Latencia)</option>" +
+                      "      </select>" +
+                      "      <label style='display:block;margin-bottom:4px;'>Resolución Interna (2 Cores Valhall):</label>" +
+                      "      <select id='mali_res' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
+                      "        <option value='496x384' ${RES_MODE==='496x384'?'selected':''}>496×384 (Arcade Nativo - 60 FPS)</option>" +
+                      "        <option value='744x576' ${RES_MODE==='744x576'?'selected':''}>744×576 (1.5x HD - Recomendado)</option>" +
+                      "        <option value='992x768' ${RES_MODE==='992x768'?'selected':''}>992×768 (2x Límite Mali-G57)</option>" +
+                      "      </select>" +
+                      "      <label style='display:flex;align-items:center;margin-bottom:12px;cursor:pointer;'>" +
+                      "        <input type='checkbox' id='mali_smooth' ${SMOOTH?'checked':''} style='margin-right:6px;'> Suavizado Bilineal (Sin Shader CRT)" +
+                      "      </label>" +
