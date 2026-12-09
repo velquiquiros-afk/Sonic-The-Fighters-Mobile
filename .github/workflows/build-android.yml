@@ -76,9 +76,8 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   prefs = getSharedPreferences("MaliG57Prefs", MODE_PRIVATE);
-                  String apiBackend = prefs.getString("gpu_api", "opengl"); // "opengl" o "vulkan"
+                  String apiBackend = prefs.getString("gpu_api", "opengl");
 
-                  // Configurar flags de WebView antes de inicializar Chromium si se elige Vulkan
                   if ("vulkan".equals(apiBackend) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                       try {
                           WebView.setDataDirectorySuffix("vulkan_mode");
@@ -98,7 +97,6 @@ jobs:
                   );
 
                   WebView webView = this.bridge.getWebView();
-                  // Aceleración por hardware total para Mali-G57 MC2
                   webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
 
                   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -111,7 +109,6 @@ jobs:
                   settings.setCacheMode(WebSettings.LOAD_DEFAULT);
                   settings.setMediaPlaybackRequiresUserGesture(false);
 
-                  // Puente Nativo JS <-> Android para cambiar OpenGL / Vulkan y guardar ajustes
                   webView.addJavascriptInterface(new MaliBridge(), "MaliAndroid");
 
                   final String currentRes = prefs.getString("res_mode", "744x576");
@@ -126,7 +123,6 @@ jobs:
                       "  let SMOOTH = " + smoothFilter + ";" +
                       "  Object.defineProperty(window, 'devicePixelRatio', { get: function() { return 1.25; } });" +
 
-                      "  // Parcheo de WebGL2 optimizado para arquitectura ARM Valhall (Mali-G57 MC2)" +
                       "  const origGetContext = HTMLCanvasElement.prototype.getContext;" +
                       "  HTMLCanvasElement.prototype.getContext = function(type, attrs) {" +
                       "    if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {" +
@@ -153,7 +149,6 @@ jobs:
                       "    c.style.imageRendering = SMOOTH ? 'auto' : 'pixelated';" +
                       "  }" +
 
-                      "  // Crear menú de reemplazo calibrado para Mali-G57 MC2" +
                       "  window.addEventListener('DOMContentLoaded', () => {" +
                       "    const btn = document.createElement('button');" +
                       "    btn.innerText = 'MALI-G57 (' + API_MODE.toUpperCase() + ')';" +
@@ -166,15 +161,22 @@ jobs:
                       "      <div style='font-weight:bold;color:#42a5f5;margin-bottom:8px;border-bottom:1px solid #333;padding-bottom:4px;'>Ajustes Hardware Mali-G57 MC2</div>" +
                       "      <label style='display:block;margin-bottom:4px;'>API Gráfica (Reinicia App):</label>" +
                       "      <select id='mali_api' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
-                      "        <option value='opengl' ${API_MODE==='opengl'?'selected':''}>OpenGL ES 3.2 (Estable / ANGLE)</option>" +
-                      "        <option value='vulkan' ${API_MODE==='vulkan'?'selected':''}>Vulkan 1.3 (Baja Latencia)</option>" +
+                      "        <option value='opengl' \${API_MODE==='opengl'?'selected':''}>OpenGL ES 3.2 (Estable / ANGLE)</option>" +
+                      "        <option value='vulkan' \${API_MODE==='vulkan'?'selected':''}>Vulkan 1.3 (Baja Latencia)</option>" +
                       "      </select>" +
                       "      <label style='display:block;margin-bottom:4px;'>Resolución Interna (2 Cores Valhall):</label>" +
                       "      <select id='mali_res' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
-                      "        <option value='496x384' ${RES_MODE==='496x384'?'selected':''}>496×384 (Arcade Nativo - 60 FPS)</option>" +
-                      "        <option value='744x576' ${RES_MODE==='744x576'?'selected':''}>744×576 (1.5x HD - Recomendado)</option>" +
-                      "        <option value='992x768' ${RES_MODE==='992x768'?'selected':''}>992×768 (2x Límite Mali-G57)</option>" +
+                      "        <option value='496x384' \${RES_MODE==='496x384'?'selected':''}>496×384 (Arcade Nativo - 60 FPS)</option>" +
+                      "        <option value='744x576' \${RES_MODE==='744x576'?'selected':''}>744×576 (1.5x HD - Recomendado)</option>" +
+                      "        <option value='992x768' \${RES_MODE==='992x768'?'selected':''}>992×768 (2x Límite Mali-G57)</option>" +
                       "      </select>" +
                       "      <label style='display:flex;align-items:center;margin-bottom:12px;cursor:pointer;'>" +
-                      "        <input type='checkbox' id='mali_smooth' ${SMOOTH?'checked':''} style='margin-right:6px;'> Suavizado Bilineal (Sin Shader CRT)" +
+                      "        <input type='checkbox' id='mali_smooth' \${SMOOTH?'checked':''} style='margin-right:6px;'> Suavizado Bilineal (Sin Shader CRT)" +
                       "      </label>" +
+                      "      <button id='mali_apply' style='width:100%;padding:7px;background:#1976d2;color:#fff;border:none;border-radius:4px;font-weight:bold;cursor:pointer;'>APLICAR AHORA</button>" +
+                      "    `;" +
+                      "    document.body.appendChild(panel);" +
+
+                      "    btn.onclick = () => { panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; };" +
+                      "    document.getElementById('mali_apply').onclick = () => {" +
+                      "      const newApi = document.getElementById('mali_api').value;" +
