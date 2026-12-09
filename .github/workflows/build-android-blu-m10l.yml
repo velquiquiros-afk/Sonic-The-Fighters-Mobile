@@ -40,6 +40,7 @@ jobs:
           npx cap init "Sonic Fighters Turbo" "com.velquiquiros.sonicthefighters" --web-dir=www
           npx cap add android
 
+          # URL exacta del emulador Arcade (Perfil Consola)
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.velquiquiros.sonicthefighters",
@@ -63,6 +64,7 @@ jobs:
           import android.view.WindowManager;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
+          import android.webkit.WebResourceRequest;
           import android.graphics.Bitmap;
           import com.getcapacitor.BridgeActivity;
           import com.getcapacitor.BridgeWebViewClient;
@@ -122,6 +124,16 @@ jobs:
                           super.onPageStarted(view, url, favicon);
                           view.evaluateJavascript(turboScript, null);
                       }
+
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                          String targetUrl = request.getUrl().toString();
+                          // Bloquear redirecciones a Bluesky u otros sitios externos
+                          if (!targetUrl.contains("arcade.sonicthefighte.rs")) {
+                              return true;
+                          }
+                          return super.shouldOverrideUrlLoading(view, request);
+                      }
                   });
               }
           }
@@ -131,7 +143,6 @@ jobs:
           sed -i 's/<application/<application android:hardwareAccelerated="true"/g' $MANIFEST
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity" android:screenOrientation="sensorLandscape"/g' $MANIFEST
 
-          # Filtrar librerías sin usar el bloque ndk que causaba el error
           GRADLE="android/app/build.gradle"
           sed -i '/android {/a \    packagingOptions { jniLibs { excludes += ["**/x86/**", "**/x86_64/**", "**/armeabi-v7a/**"] } }' $GRADLE
 
