@@ -1,104 +1,61 @@
-name: Build Sonic the Fighters APK (Direct Patch + Mali-G57)
+name: Build Sonic the Fighters Auto-ROM APK
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
-    inputs:
-      hide_top_buttons:
-        description: 'Ocultar botones de GitHub y Menú superior'
-        required: true
-        default: true
-        type: boolean
-      graphics_backend:
-        description: 'API Gráfica para Mali-G57 MC2'
-        required: true
-        default: 'angle-vulkan'
-        type: choice
-        options:
-          - angle-vulkan
-          - angle-gles
-          - webgpu-vulkan
-      resolution_preset:
-        description: 'Resolución interna'
-        required: true
-        default: 'low'
-        type: choice
-        options:
-          - arcade
-          - low
-          - medium
-          - full
-      per_pixel_depth:
-        description: 'Corregir polígonos superpuestos'
-        required: true
-        default: true
-        type: boolean
-      webgl_antialias:
-        description: 'Suavizado MSAA (False = más FPS)'
-        required: true
-        default: false
-        type: boolean
-      sound_mode:
-        description: 'Controlador de audio'
-        required: true
-        default: 'lighter'
-        type: choice
-        options:
-          - lighter
-          - exact
 
 jobs:
-  patch-apk:
+  build-native-wrapper:
     runs-on: ubuntu-latest
     steps:
       - name: 1. Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: 2. Preparar assets y parchear APK existente
+      - name: 2. Inyectar ROM sfight.zip y arranque automático
         run: |
           mkdir -p work/assets
           cp Index.html work/assets/index.html
           cp Index.html work/assets/Index.html
           cp -r *.js *.wasm *.css *.zip work/assets/ 2>/dev/null || true
 
-          cat << 'EOF' > work/assets/mali.js
+          cat << 'EOF' > work/assets/autoload.js
           (function() {
-            const hide = ${{ github.event.inputs.hide_top_buttons || 'true' }};
             const orig = HTMLCanvasElement.prototype.getContext;
             HTMLCanvasElement.prototype.getContext = function(t, a) {
               if (t && t.includes('webgl')) {
-                a = Object.assign({}, a, {
-                  antialias: ${{ github.event.inputs.webgl_antialias || 'false' }},
-                  preserveDrawingBuffer: false,
-                  powerPreference: 'high-performance',
-                  desynchronized: true
-                });
+                a = Object.assign({}, a, { antialias: false, powerPreference: 'high-performance', desynchronized: true });
               }
               return orig.call(this, t, a);
             };
-            localStorage.setItem('m2_picture_depth', '${{ github.event.inputs.per_pixel_depth || 'true' }}');
-            localStorage.setItem('m2_picture_resolution', '${{ github.event.inputs.resolution_preset || 'low' }}');
-            localStorage.setItem('m2_sound_driver', '${{ github.event.inputs.sound_mode || 'lighter' }}');
+            localStorage.setItem('m2_picture_depth', 'true');
+            localStorage.setItem('m2_picture_resolution', 'low');
+            localStorage.setItem('m2_sound_driver', 'lighter');
             localStorage.setItem('m2_picture_filter', 'None');
-            localStorage.setItem('m2_arcade_sim', 'false');
-            window.addEventListener('DOMContentLoaded', () => {
-              if (!hide) return;
+
+            window.addEventListener('load', async () => {
               const s = document.createElement('style');
-              s.textContent = 'a[href*="github"],header button,nav button,.top-bar,.menu-btn,#menu-button,[aria-label*="Menu" i]{display:none!important}html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important}';
+              s.textContent = 'a[href*="github"],header button,nav button,.top-bar,.menu-btn,#menu-button{display:none!important}html,body{margin:0!important;padding:0!important;overflow:hidden!important;background:#000!important}';
               document.head.appendChild(s);
-              const clean = () => document.querySelectorAll('a,button').forEach(el => {
-                const r = el.getBoundingClientRect();
-                if ((el.href && el.href.includes('github')) || (r.top >= 0 && r.top < 140 && r.height > 20 && r.height < 120 && el.querySelector('svg') && !el.closest('#controls,.touch-controls'))) el.style.setProperty('display','none','important');
-              });
-              clean();
-              new MutationObserver(clean).observe(document.body, { childList: true, subtree: true });
+
+              try {
+                const res = await fetch('sfight.zip');
+                const blob = await res.blob();
+                const file = new File([blob], 'sfight.zip', { type: 'application/zip' });
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                const input = document.querySelector('input[type="file"]');
+                if (input) {
+                  input.files = dt.files;
+                  input.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+              } catch (e) { console.error('Error cargando sfight.zip:', e); }
             });
           })();
           EOF
 
-          sed -i 's/<head>/<head><script src="mali.js"><\/script>/g' work/assets/index.html
-          sed -i 's/<head>/<head><script src="mali.js"><\/script>/g' work/assets/Index.html
+          sed -i 's/<head>/<head><script src="autoload.js"><\/script>/g' work/assets/index.html
+          sed -i 's/<head>/<head><script src="autoload.js"><\/script>/g' work/assets/Index.html
 
           cp sonic_the_fighters.apk work/base.apk
           zip -d work/base.apk "META-INF/*" 2>/dev/null || true
@@ -107,11 +64,11 @@ jobs:
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
           "$BT/zipalign" -f -p 4 work/base.apk work/aligned.apk
           keytool -genkeypair -v -keystore work/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android,O=Android,C=US"
-          "$BT/apksigner" sign --ks work/debug.keystore --ks-pass pass:android --out work/sonic_the_fighters_MaliG57.apk work/aligned.apk
+          "$BT/apksigner" sign --ks work/debug.keystore --ks-pass pass:android --out work/SonicTheFighters_AutoROM.apk work/aligned.apk
 
       - name: 3. Subir APK a Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: sonic_the_fighters_MaliG57
-          path: work/sonic_the_fighters_MaliG57.apk
+          name: SonicTheFighters_AutoROM_MaliG57
+          path: work/SonicTheFighters_AutoROM.apk
           retention-days: 30
