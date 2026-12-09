@@ -1,4 +1,4 @@
-name: Build Sonic The Fighters APK (Auto-Opt + Artifacts)
+name: Build Sonic The Fighters APK (Mali-G57 + Artifacts)
 
 on:
   push:
@@ -24,79 +24,34 @@ jobs:
         with:
           gradle-version: '8.5'
 
-      - name: 4. Crear proyecto Android nativo e importar archivos
+      - name: 4. Crear proyecto Android nativo
         run: |
-          mkdir -p app-src/app/src/main/java/com/velquiquiros/stf
-          mkdir -p app-src/app/src/main/res/values
-          mkdir -p app-src/app/src/main/assets
-
+          mkdir -p app-src/app/src/main/java/com/velquiquiros/stf app-src/app/src/main/res/values app-src/app/src/main/assets
           cp Index.html app-src/app/src/main/assets/index.html
           cp -f sfight.zip app-src/app/src/main/assets/sfight.zip || true
 
-          cat << 'EOF' > app-src/settings.gradle
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories { google(); mavenCentral() }
-          }
-          rootProject.name = "SonicTheFighters"
-          include ':app'
-          EOF
+          printf "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = 'STF'\ninclude ':app'\n" > app-src/settings.gradle
+          printf "plugins { id 'com.android.application' version '8.2.2' apply false }\n" > app-src/build.gradle
+          printf "org.gradle.jvmargs=-Xmx2g\nandroid.useAndroidX=true\n" > app-src/gradle.properties
+          printf "plugins { id 'com.android.application' }\nandroid {\n namespace 'com.velquiquiros.stf'\n compileSdk 34\n defaultConfig { applicationId 'com.velquiquiros.stf.malig57'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0'; ndk { abiFilters 'arm64-v8a' } }\n androidResources { noCompress += ['zip', 'wasm'] }\n compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }\n}\ndependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }\n" > app-src/app/build.gradle
+          printf "<resources><string name='app_name'>Sonic The Fighters</string></resources>\n" > app-src/app/src/main/res/values/strings.xml
 
-          cat << 'EOF' > app-src/build.gradle
-          plugins { id 'com.android.application' version '8.2.2' apply false }
-          EOF
-
-          cat << 'EOF' > app-src/gradle.properties
-          org.gradle.jvmargs=-Xmx2g
-          android.useAndroidX=true
-          EOF
-
-          cat << 'EOF' > app-src/app/build.gradle
-          plugins { id 'com.android.application' }
-          android {
-              namespace 'com.velquiquiros.stf'
-              compileSdk 34
-              defaultConfig {
-                  applicationId "com.velquiquiros.stf.a16"
-                  minSdk 26
-                  targetSdk 34
-                  versionCode 1
-                  versionName "1.0"
-                  ndk { abiFilters "arm64-v8a" }
-              }
-              androidResources { noCompress += ["zip", "wasm"] }
-              buildTypes { debug { minifyEnabled false } }
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-          dependencies { implementation 'androidx.appcompat:appcompat:1.6.1' }
-          EOF
-
-      - name: 5. Generar Manifiesto y MainActivity con Auto-Optimizaciones
+      - name: 5. Generar App con Vulkan/OpenGL y Optimizaciones Mali-G57
         run: |
-          echo '<resources><string name="app_name">Sonic The Fighters</string></resources>' > app-src/app/src/main/res/values/strings.xml
-
-          python3 -c '
-          m = """<?xml version="1.0" encoding="utf-8"?>
+          python3 - << 'EOF'
+          m = '''<?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://android.com">
-              <uses-permission android:name="android.permission.INTERNET" />
-              <application android:label="@string/app_name" android:largeHeap="true" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>"""
+            <uses-permission android:name="android.permission.INTERNET" />
+            <uses-feature android:glEsVersion="0x00030002" android:required="true" />
+            <application android:label="@string/app_name" android:largeHeap="true" android:hardwareAccelerated="true" android:theme="@style/Theme.AppCompat.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+              </activity>
+            </application>
+          </manifest>'''
           open("app-src/app/src/main/AndroidManifest.xml", "w").write(m)
-          '
 
-          cat << 'EOF' > app-src/app/src/main/java/com/velquiquiros/stf/MainActivity.java
-          package com.velquiquiros.stf;
+          j = '''package com.velquiquiros.stf;
           import android.app.AlertDialog;
           import android.content.SharedPreferences;
           import android.os.*;
@@ -112,89 +67,71 @@ jobs:
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  p = getSharedPreferences("STF_AUTO_OPT", MODE_PRIVATE);
+                  p = getSharedPreferences("MALI_G57", MODE_PRIVATE);
                   getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                   getWindow().getDecorView().setSystemUiVisibility(5894);
-
                   FrameLayout root = new FrameLayout(this);
                   wv = new WebView(this);
                   applyEngine();
-                  wv.setWebViewClient(new WebViewClient() {
-                      @Override public void onPageFinished(WebView v, String u) { injectAutoJS(); }
-                  });
+                  wv.setWebViewClient(new WebViewClient() { @Override public void onPageFinished(WebView v, String u) { injectJS(); } });
                   wv.setWebChromeClient(new WebChromeClient());
                   root.addView(wv, new FrameLayout.LayoutParams(-1, -1));
-
-                  Button btn = new Button(this);
-                  btn.setText("⚙️ OPT");
-                  btn.setAlpha(0.35f);
-                  btn.setTextSize(10f);
-                  btn.setBackgroundColor(0xFF000000);
-                  btn.setTextColor(0xFFFFFFFF);
-                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(140, 75, Gravity.TOP | Gravity.START);
-                  lp.setMargins(12, 12, 0, 0);
-                  btn.setOnClickListener(v -> showMenu());
+                  Button btn = new Button(this); btn.setText("⚙️ GPU"); btn.setAlpha(0.35f); btn.setTextSize(10f);
+                  btn.setBackgroundColor(0xFF000000); btn.setTextColor(0xFFFFFFFF);
+                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(145, 75, Gravity.TOP | Gravity.START);
+                  lp.setMargins(12, 12, 0, 0); btn.setOnClickListener(v -> showMenu());
                   root.addView(btn, lp);
-
                   setContentView(root);
                   wv.loadUrl("file:///android_asset/index.html");
               }
 
               private void applyEngine() {
-                  wv.setLayerType(p.getBoolean("hw", true) ? View.LAYER_TYPE_HARDWARE : View.LAYER_TYPE_SOFTWARE, null);
+                  int api = p.getInt("api", 0);
+                  wv.setLayerType(api == 2 ? View.LAYER_TYPE_SOFTWARE : View.LAYER_TYPE_HARDWARE, null);
                   if (Build.VERSION.SDK_INT >= 26) wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
                   WebSettings s = wv.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  s.setDatabaseEnabled(true);
-                  s.setAllowFileAccess(true);
-                  s.setAllowFileAccessFromFileURLs(true);
-                  s.setAllowUniversalAccessFromFileURLs(true);
+                  s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setDatabaseEnabled(true);
+                  s.setAllowFileAccess(true); s.setAllowFileAccessFromFileURLs(true); s.setAllowUniversalAccessFromFileURLs(true);
                   s.setMediaPlaybackRequiresUserGesture(false);
                   s.setCacheMode(p.getBoolean("ram", true) ? WebSettings.LOAD_NO_CACHE : WebSettings.LOAD_DEFAULT);
               }
 
-              private void injectAutoJS() {
-                  int res = p.getInt("res", 1);
-                  boolean pix = p.getBoolean("pix", true);
-                  boolean aa = p.getBoolean("noaa", true);
-                  boolean wide = p.getBoolean("wide", true);
-                  boolean fps = p.getBoolean("fps", true);
-                  boolean dpr = p.getBoolean("dpr", true);
+              private void injectJS() {
+                  int api = p.getInt("api", 0), res = p.getInt("res", 1);
+                  boolean pix = p.getBoolean("pix", true), aa = p.getBoolean("noaa", true), wide = p.getBoolean("wide", true), fps = p.getBoolean("fps", true), dpr = p.getBoolean("dpr", true), prec = p.getBoolean("prec", true);
                   String sc = (res == 2) ? "0.5" : (res == 1 ? "0.75" : "1.0");
-
-                  String js = "javascript:(function(){" +
-                      "if(" + dpr + "){Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1;}});}" +
-                      "if(" + aa + "){var origCtx=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(t,a){if(t==='webgl'||t==='webgl2'||t==='experimental-webgl'){a=Object.assign({},a,{antialias:false,powerPreference:'high-performance',desynchronized:true,preserveDrawingBuffer:false});}return origCtx.call(this,t,a);};}" +
-                      "function optCanvas(){document.querySelectorAll('canvas').forEach(function(cv){cv.style.imageRendering='" + (pix ? "pixelated" : "auto") + "';if(" + wide + "){cv.style.width='100vw';cv.style.height='100vh';cv.style.objectFit='fill';}if(" + res + ">0 && !cv.dataset.opt){cv.dataset.opt='1';cv.width=Math.floor(cv.clientWidth*" + sc + ");cv.height=Math.floor(cv.clientHeight*" + sc + ");}});}" +
-                      "setInterval(optCanvas, 1500); optCanvas();" +
-                      "if(" + fps + "){var o=window.requestAnimationFrame,l=0;window.requestAnimationFrame=function(cb){return o(function(t){if(t-l>=16.4){l=t;cb(t);}else{window.requestAnimationFrame(cb);}});};}" +
-                      "})()";
+                  String js = "javascript:(function(){if(" + dpr + "){Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1;}});}var orig=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(t,a){if(t==='webgl'||t==='webgl2'){if(" + (api==1) + "&&t==='webgl2')t='webgl';a=Object.assign({},a,{antialias:" + (!aa) + ",powerPreference:'" + (api==0?"high-performance":"default") + "',desynchronized:true,preserveDrawingBuffer:false,stencil:false});}return orig.call(this,t,a);};if(" + prec + "){var sh=WebGLRenderingContext.prototype.shaderSource;WebGLRenderingContext.prototype.shaderSource=function(s,src){return sh.call(this,s,src.replace(/highp/g,'mediump'));};}function opt(){document.querySelectorAll('canvas').forEach(function(c){c.style.imageRendering='" + (pix?"pixelated":"auto") + "';if(" + wide + "){c.style.width='100vw';c.style.height='100vh';c.style.objectFit='fill';}if(" + res + ">0&&!c.dataset.o){c.dataset.o='1';c.width=Math.floor(c.clientWidth*" + sc + ");c.height=Math.floor(c.clientHeight*" + sc + ");}});}setInterval(opt,1500);opt();if(" + fps + "){var o=window.requestAnimationFrame,l=0;window.requestAnimationFrame=function(cb){return o(function(t){if(t-l>=16.4){l=t;cb(t);}else{window.requestAnimationFrame(cb);}});};}})()";
                   wv.evaluateJavascript(js, null);
               }
 
               private void showMenu() {
-                  ScrollView sv = new ScrollView(this);
-                  LinearLayout ll = new LinearLayout(this);
-                  ll.setOrientation(LinearLayout.VERTICAL);
-                  ll.setPadding(36, 24, 36, 24);
-
-                  TextView t = new TextView(this);
-                  t.setText("Auto-Optimizaciones Activas (Mali-G57 / 4GB RAM)");
-                  t.setTextSize(15f);
-                  ll.addView(t);
-
-                  RadioGroup rg = new RadioGroup(this);
-                  String[] opts = {"Resolución 100% (Nativa)", "Resolución 75% (Auto - Equilibrada)", "Resolución 50% (Arcade FPS)"};
-                  int cur = p.getInt("res", 1);
-                  for (int i = 0; i < opts.length; i++) {
-                      RadioButton rb = new RadioButton(this);
-                      rb.setText(opts[i]); rb.setId(100 + i);
-                      if (i == cur) rb.setChecked(true);
-                      rg.addView(rb);
-                  }
-                  ll.addView(rg);
-
-                  CheckBox c1 = new CheckBox(this); c1.setText("1. Aceleración GPU Hardware"); c1.setChecked(p.getBoolean("hw", true)); ll.addView(c1);
-                  CheckBox c2 = new CheckBox(this); c2.setText("2. Desactivar Antialiasing WebGL (Auto)"); c2.setChecked(p.getBoolean("noaa", true)); ll.addView(c2);
-                  CheckBox c3 = new CheckBox(this); c3.setText("3. Forzar DPR 1x (Ahorra 50% carga GPU)"); c3.setChecked(p.getBoolean("dpr", true)); ll.addView(c3);
+                  ScrollView sv = new ScrollView(this); LinearLayout ll = new LinearLayout(this);
+                  ll.setOrientation(LinearLayout.VERTICAL); ll.setPadding(36, 24, 36, 24);
+                  TextView t1 = new TextView(this); t1.setText("API Gráfica (Mali-G57 MC2):"); ll.addView(t1);
+                  RadioGroup rgApi = new RadioGroup(this);
+                  String[] apis = {"Vulkan / WebGL 2.0 (Auto)", "OpenGL ES 3.2 / WebGL 1.0", "Software CPU"};
+                  for (int i = 0; i < apis.length; i++) { RadioButton rb = new RadioButton(this); rb.setText(apis[i]); rb.setId(200 + i); if (i == p.getInt("api", 0)) rb.setChecked(true); rgApi.addView(rb); }
+                  ll.addView(rgApi);
+                  TextView t2 = new TextView(this); t2.setText("\nResolución GPU:"); ll.addView(t2);
+                  RadioGroup rgRes = new RadioGroup(this);
+                  String[] resOpts = {"100% Nativa", "75% Equilibrada (Auto)", "50% Arcade Turbo"};
+                  for (int i = 0; i < resOpts.length; i++) { RadioButton rb = new RadioButton(this); rb.setText(resOpts[i]); rb.setId(100 + i); if (i == p.getInt("res", 1)) rb.setChecked(true); rgRes.addView(rb); }
+                  ll.addView(rgRes);
+                  CheckBox c1 = new CheckBox(this); c1.setText("Shaders Mediump Mali-G57"); c1.setChecked(p.getBoolean("prec", true)); ll.addView(c1);
+                  CheckBox c2 = new CheckBox(this); c2.setText("Sin Antialiasing / Stencil"); c2.setChecked(p.getBoolean("noaa", true)); ll.addView(c2);
+                  CheckBox c3 = new CheckBox(this); c3.setText("Forzar DPR 1x (-50% carga)"); c3.setChecked(p.getBoolean("dpr", true)); ll.addView(c3);
+                  CheckBox c4 = new CheckBox(this); c4.setText("Escalado Pixelado Nítido"); c4.setChecked(p.getBoolean("pix", true)); ll.addView(c4);
+                  CheckBox c5 = new CheckBox(this); c5.setText("Estabilizador 60 FPS"); c5.setChecked(p.getBoolean("fps", true)); ll.addView(c5);
+                  CheckBox c6 = new CheckBox(this); c6.setText("Pantalla Completa 16:9"); c6.setChecked(p.getBoolean("wide", true)); ll.addView(c6);
+                  CheckBox c7 = new CheckBox(this); c7.setText("Ahorro RAM (4GB)"); c7.setChecked(p.getBoolean("ram", true)); ll.addView(c7);
+                  sv.addView(ll);
+                  new AlertDialog.Builder(this).setView(sv).setPositiveButton("Aplicar", (d, w) -> {
+                  - name: 6. Compilar APK optimizado con Gradle
+                  run: |
+                  cd app-src
+                  gradle assembleDebug --no-daemon
+                  - name: 7. Subir APK a Artifacts
+                  uses: actions/upload-artifact@v4
+                  with:
+                  name: SonicTheFighters_MaliG57_APK
+                  path: app-src/app/build/outputs/apk/debug/app-debug.apk
