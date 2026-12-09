@@ -1,4 +1,4 @@
-name: Build Sonic the Fighters APK (Sin Botones UI + Mali-G57)
+name: Build Sonic the Fighters APK (Direct Patch + Mali-G57)
 
 on:
   push:
@@ -49,235 +49,69 @@ on:
           - exact
 
 jobs:
-  build-apk-direct:
+  patch-apk:
     runs-on: ubuntu-latest
-
     steps:
-      - name: 1. Descargar código fuente
+      - name: 1. Descargar repositorio
         uses: actions/checkout@v4
 
-      - name: 2. Configurar Java JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: 3. Preparar assets y ocultar botones
+      - name: 2. Preparar assets y parchear APK existente
         run: |
-          mkdir -p build/assets
-          cp Index.html build/assets/index.html
-          cp -r *.js *.wasm *.css *.zip build/assets/ 2>/dev/null || true
+          mkdir -p work/assets
+          cp Index.html work/assets/index.html
+          cp Index.html work/assets/Index.html
+          cp -r *.js *.wasm *.css *.zip work/assets/ 2>/dev/null || true
 
-          cat << 'EOF' > build/assets/mali-gpu-driver.js
+          cat << 'EOF' > work/assets/mali.js
           (function() {
-            const hideButtons = ${{ github.event.inputs.hide_top_buttons || 'true' }};
-            const origGetContext = HTMLCanvasElement.prototype.getContext;
-            HTMLCanvasElement.prototype.getContext = function(type, attrs) {
-              if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
-                attrs = Object.assign({}, attrs, {
+            const hide = ${{ github.event.inputs.hide_top_buttons || 'true' }};
+            const orig = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(t, a) {
+              if (t && t.includes('webgl')) {
+                a = Object.assign({}, a, {
                   antialias: ${{ github.event.inputs.webgl_antialias || 'false' }},
                   preserveDrawingBuffer: false,
                   powerPreference: 'high-performance',
-                  desynchronized: true,
-                  failIfMajorPerformanceCaveat: false
+                  desynchronized: true
                 });
               }
-              return origGetContext.call(this, type, attrs);
+              return orig.call(this, t, a);
             };
             localStorage.setItem('m2_picture_depth', '${{ github.event.inputs.per_pixel_depth || 'true' }}');
             localStorage.setItem('m2_picture_resolution', '${{ github.event.inputs.resolution_preset || 'low' }}');
             localStorage.setItem('m2_sound_driver', '${{ github.event.inputs.sound_mode || 'lighter' }}');
             localStorage.setItem('m2_picture_filter', 'None');
             localStorage.setItem('m2_arcade_sim', 'false');
-
             window.addEventListener('DOMContentLoaded', () => {
-              if (!hideButtons) return;
-              const style = document.createElement('style');
-              style.textContent = `
-                a[href*="github.com"], header button, nav button, .top-bar, .menu-btn, #menu-button, [aria-label*="Menu" i], [aria-label*="GitHub" i] {
-                  display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important;
-                }
-                html, body { margin: 0 !important; padding: 0 !important; width: 100vw !important; height: 100vh !important; overflow: hidden !important; background: #000 !important; }
-              `;
-              document.head.appendChild(style);
-              const cleanTop = () => {
-                document.querySelectorAll('a, button').forEach(el => {
-                  const r = el.getBoundingClientRect();
-                  const isGh = (el.href && el.href.includes('github.com')) || el.innerHTML.includes('M12 0C5.37');
-                  const isTop = r.top >= 0 && r.top < 140 && r.height > 20 && r.height < 120;
-                  if (isGh || (isTop && el.querySelector('svg') && !el.closest('#controls, .touch-controls'))) el.style.setProperty('display', 'none', 'important');
-                });
-              };
-              cleanTop();
-              new MutationObserver(cleanTop).observe(document.body, { childList: true, subtree: true });
+              if (!hide) return;
+              const s = document.createElement('style');
+              s.textContent = 'a[href*="github"],header button,nav button,.top-bar,.menu-btn,#menu-button,[aria-label*="Menu" i]{display:none!important}html,body{margin:0!important;padding:0!important;width:100vw!important;height:100vh!important;overflow:hidden!important;background:#000!important}';
+              document.head.appendChild(s);
+              const clean = () => document.querySelectorAll('a,button').forEach(el => {
+                const r = el.getBoundingClientRect();
+                if ((el.href && el.href.includes('github')) || (r.top >= 0 && r.top < 140 && r.height > 20 && r.height < 120 && el.querySelector('svg') && !el.closest('#controls,.touch-controls'))) el.style.setProperty('display','none','important');
+              });
+              clean();
+              new MutationObserver(clean).observe(document.body, { childList: true, subtree: true });
             });
           })();
           EOF
-          sed -i 's/<head>/<head><script src="mali-gpu-driver.js"><\/script>/g' build/assets/index.html
-      - name: 4. Crear AndroidManifest y MainActivity
-        run: |
-          mkdir -p build/src/com/velquiquiros/stf
-          cat << 'EOF' > build/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="http://android.com"
-          package="com.velquiquiros.stf"
-          android:versionCode="1"
-          android:versionName="1.0">
 
-          <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-          <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-          <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
-          <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-          <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+          sed -i 's/<head>/<head><script src="mali.js"><\/script>/g' work/assets/index.html
+          sed -i 's/<head>/<head><script src="mali.js"><\/script>/g' work/assets/Index.html
 
-          <application
-          android:label="Sonic The Fighters"
-          android:hasCode="true"
-          android:allowBackup="true">
-
-          <activity
-            android:name=".MainActivity"
-            android:label="Sonic The Fighters"
-            android:exported="true"
-            android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|keyboardHidden">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            </activity>
-
-            </application>
-            </manifest>
-            EOF
-
-
-          cat << 'EOF' > build/src/com/velquiquiros/stf/MainActivity.java
-          package com.velquiquiros.stf;
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-
-          public class MainActivity extends Activity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  getWindow().getDecorView().setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                  );
-                  WebView webView = new WebView(this);
-                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                  WebSettings s = webView.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  s.setAllowFileAccess(true);
-                  s.setAllowFileAccessFromFileURLs(true);
-                  s.setAllowUniversalAccessFromFileURLs(true);
-                  s.setMediaPlaybackRequiresUserGesture(false);
-                  s.setUseWideViewPort(true);
-                  s.setLoadWithOverviewMode(true);
-                  webView.setWebViewClient(new WebViewClient());
-                  setContentView(webView);
-                  webView.loadUrl("file:///android_asset/index.html");
-              }
-          }
-          EOF
-
-            - name: 5. Compilar y firmar APK con Android SDK
-              run: |
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
-          mkdir -p build/obj build/dex build/apk
-
-          javac --release 8 -cp "$PL/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
-          "$BT/d8" --lib "$PL/android.jar" --output build/dex $(find build/obj -name "*.class")
-          "$BT/aapt2" link -o build/apk/unsigned.apk -I "$PL/android.jar" --manifest build/AndroidManifest.xml -A build/assets
-          cd build/dex && zip -u ../apk/unsigned.apk classes.dex && cd ../..
-          "$BT/zipalign" -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
-          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --out build/sonic_the_fighters_clean.apk build/apk/aligned.apk
-
-
-      - name: 6. Subir APK a GitHub Artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: sonic_the_fighters_CleanUI_MaliG57
-          path: build/sonic_the_fighters_clean.apk
-          retention-days: 30
-      - name: 4. Compilar y Firmar APK
-        run: |
-          mkdir -p build/src/com/velquiquiros/stf build/obj build/dex build/apk
-          NS="http://schemas.android"
-          NS="$https://ns.com"
-          cat << EOF > build/AndroidManifest.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <manifest xmlns:android="$NS" package="com.velquiquiros.stf" android:versionCode="2" android:versionName="1.1">
-              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
-              <uses-permission android:name="android.permission.INTERNET" />
-              <uses-feature android:glEsVersion="0x00030002" android:required="true" />
-              <application android:label="Sonic the Fighters" android:hardwareAccelerated="true" android:largeHeap="true" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
-                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
-                      <intent-filter>
-                          <action android:name="android.intent.action.MAIN" />
-                          <category android:name="android.intent.category.LAUNCHER" />
-                      </intent-filter>
-                  </activity>
-              </application>
-          </manifest>
-          EOF
-
-          cat << 'EOF' > build/src/com/velquiquiros/stf/MainActivity.java
-          package com.velquiquiros.stf;
-          import android.app.Activity;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-          public class MainActivity extends Activity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  getWindow().getDecorView().setSystemUiVisibility(5894);
-                  WebView w = new WebView(this);
-                  w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                  WebSettings s = w.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  s.setAllowFileAccess(true);
-                  s.setAllowFileAccessFromFileURLs(true);
-                  s.setAllowUniversalAccessFromFileURLs(true);
-                  s.setMediaPlaybackRequiresUserGesture(false);
-                  s.setUseWideViewPort(true);
-                  s.setLoadWithOverviewMode(true);
-                  w.setWebViewClient(new WebViewClient());
-                  setContentView(w);
-                  w.loadUrl("file:///android_asset/index.html");
-              }
-          }
-          EOF
+          cp sonic_the_fighters.apk work/base.apk
+          zip -d work/base.apk "META-INF/*" 2>/dev/null || true
+          cd work && zip -ur base.apk assets/ && cd ..
 
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
-          javac --release 8 -cp "$PL/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
-          "$BT/d8" --lib "$PL/android.jar" --output build/dex $(find build/obj -name "*.class")
-          "$BT/aapt2" link -o build/apk/unsigned.apk -I "$PL/android.jar" --manifest build/AndroidManifest.xml -A build/assets
-          cd build/dex && zip -u ../apk/unsigned.apk classes.dex && cd ../..
-          "$BT/zipalign" -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
-          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android,O=Android,C=US"
-          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --out build/sonic_the_fighters.apk build/apk/aligned.apk
+          "$BT/zipalign" -f -p 4 work/base.apk work/aligned.apk
+          keytool -genkeypair -v -keystore work/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android,O=Android,C=US"
+          "$BT/apksigner" sign --ks work/debug.keystore --ks-pass pass:android --out work/sonic_the_fighters_MaliG57.apk work/aligned.apk
 
-      - name: 5. Subir Artifact
+      - name: 3. Subir APK a Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: sonic_the_fighters_MaliG57
-          path: build/sonic_the_fighters.apk
+          path: work/sonic_the_fighters_MaliG57.apk
           retention-days: 30
-
