@@ -1,4 +1,4 @@
-name: Compilar APK Android Sin Botones
+name: Compilar APK Android
 
 on:
   push:
@@ -24,6 +24,8 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Preparar archivos web (www)
         run: |
@@ -34,7 +36,7 @@ jobs:
       - name: Inicializar Capacitor y Android
         run: |
           npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
           npx cap init "Sonic The Fighters" "com.velquiquiros.sonicthefighters" --web-dir www
           npx cap add android
           npx cap sync android
