@@ -209,3 +209,75 @@ jobs:
           name: sonic_the_fighters_CleanUI_MaliG57
           path: build/sonic_the_fighters_clean.apk
           retention-days: 30
+      - name: 4. Compilar y Firmar APK
+        run: |
+          mkdir -p build/src/com/velquiquiros/stf build/obj build/dex build/apk
+          NS="http://schemas.android"
+          NS="$https://ns.com"
+          cat << EOF > build/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="$NS" package="com.velquiquiros.stf" android:versionCode="2" android:versionName="1.1">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-feature android:glEsVersion="0x00030002" android:required="true" />
+              <application android:label="Sonic the Fighters" android:hardwareAccelerated="true" android:largeHeap="true" android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > build/src/com/velquiquiros/stf/MainActivity.java
+          package com.velquiquiros.stf;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  getWindow().getDecorView().setSystemUiVisibility(5894);
+                  WebView w = new WebView(this);
+                  w.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                  WebSettings s = w.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setAllowFileAccess(true);
+                  s.setAllowFileAccessFromFileURLs(true);
+                  s.setAllowUniversalAccessFromFileURLs(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setUseWideViewPort(true);
+                  s.setLoadWithOverviewMode(true);
+                  w.setWebViewClient(new WebViewClient());
+                  setContentView(w);
+                  w.loadUrl("file:///android_asset/index.html");
+              }
+          }
+          EOF
+
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
+          javac --release 8 -cp "$PL/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
+          "$BT/d8" --lib "$PL/android.jar" --output build/dex $(find build/obj -name "*.class")
+          "$BT/aapt2" link -o build/apk/unsigned.apk -I "$PL/android.jar" --manifest build/AndroidManifest.xml -A build/assets
+          cd build/dex && zip -u ../apk/unsigned.apk classes.dex && cd ../..
+          "$BT/zipalign" -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
+          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android,O=Android,C=US"
+          "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --out build/sonic_the_fighters.apk build/apk/aligned.apk
+
+      - name: 5. Subir Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sonic_the_fighters_MaliG57
+          path: build/sonic_the_fighters.apk
+          retention-days: 30
+
