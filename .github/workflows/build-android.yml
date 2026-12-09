@@ -1,4 +1,4 @@
-name: Build Sonic the Fighters APK (Mali-G57 + Artifacts)
+name: Build Sonic the Fighters APK (Sin Gradle - Mali-G57 + Artifacts)
 
 on:
   push:
@@ -13,7 +13,7 @@ on:
         type: choice
         options:
           - angle-vulkan       # Recomendado: WebGL/GLES sobre Vulkan nativo
-          - angle-gles         # OpenGL ES 3.2 (Mayor compatibilidad si hay fallos)
+          - angle-gles         # OpenGL ES 3.2 (Mayor compatibilidad)
           - webgpu-vulkan      # Experimental: WebGPU sobre Vulkan
 
       # --- RESOLUCIÓN Y RENDIMIENTO ---
@@ -58,39 +58,28 @@ on:
           - lighter
           - exact
 
-env:
-  APP_ID: "com.velquiquiros.sonicthefighters"
-  APP_NAME: "Sonic the Fighters"
-
 jobs:
-  build-apk:
+  build-apk-direct:
     runs-on: ubuntu-latest
 
     steps:
-      - name: 1. Clonar tu repositorio
+      - name: 1. Descargar código fuente de tu repositorio
         uses: actions/checkout@v4
 
-      - name: 2. Instalar Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: 3. Instalar Java JDK 17 (Necesario para Android Gradle)
+      - name: 2. Configurar Java JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: 4. Preparar carpeta web (www) e inyectar optimizador Mali-G57
+      - name: 3. Preparar carpeta assets/ e inyectar optimizador Mali-G57
         run: |
-          mkdir -p www
-          # Copia Index.html (renombrándolo a index.html en minúscula para Android WebView)
-          cp Index.html www/index.html
-          # Copia el resto de archivos del repo (como sfight.zip) si existen
-          cp -r *.js *.wasm *.css *.zip www/ 2>/dev/null || true
+          mkdir -p build/assets
+          cp Index.html build/assets/index.html
+          cp -r *.js *.wasm *.css *.zip build/assets/ 2>/dev/null || true
 
-          # Crea el script de optimización Vulkan/OpenGL/WebGL para Mali-G57 MC2
-          cat << 'EOF' > www/mali-gpu-driver.js
+          # Crear driver JS de optimización Vulkan / OpenGL / WebGL para Mali-G57 MC2
+          cat << 'EOF' > build/assets/mali-gpu-driver.js
           (function() {
             const gpuConfig = {
               backend: "${{ github.event.inputs.graphics_backend || 'angle-vulkan' }}",
@@ -124,31 +113,114 @@ jobs:
           })();
           EOF
 
-          # Inyectar el script en www/index.html
-          sed -i 's/<head>/<head><script src="mali-gpu-driver.js"><\/script>/g' www/index.html
+          sed -i 's/<head>/<head><script src="mali-gpu-driver.js"><\/script>/g' build/assets/index.html
 
-      - name: 5. Crear proyecto Capacitor Android
+      - name: 4. Crear AndroidManifest.xml y MainActivity.java nativos
         run: |
-          npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android
-          npx cap init "$APP_NAME" "$APP_ID" --web-dir=www
-          npx cap add android
+          mkdir -p build/src/com/velquiquiros/stf
 
-          # Configurar AndroidManifest.xml para aceleración por hardware, Vulkan y OpenGL ES 3.2
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
-          sed -i 's/<uses-permission/    <uses-feature android:glEsVersion="0x00030002" android:required="true" \/>\n    <uses-feature android:name="android.hardware.vulkan.version" android:required="false" \/>\n    <uses-permission/g' $MANIFEST
-          npx cap sync android
+          # AndroidManifest con soporte OpenGL ES 3.2, Vulkan y Aceleración por Hardware
+          cat << 'EOF' > build/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com"
+              package="com.velquiquiros.stf"
+              android:versionCode="1"
+              android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-feature android:glEsVersion="0x00030002" android:required="true" />
+              <uses-feature android:name="android.hardware.vulkan.version" android:required="false" />
+              <application
+                  android:label="Sonic the Fighters"
+                  android:hardwareAccelerated="true"
+                  android:largeHeap="true"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
 
-      - name: 6. Compilar el APK con Gradle
-        working-directory: android
+          # MainActivity nativo en Java (WebView acelerado por GPU sin dependencias externas)
+          cat << 'EOF' > build/src/com/velquiquiros/stf/MainActivity.java
+          package com.velquiquiros.stf;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_FULLSCREEN |
+                      View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                  );
+
+                  WebView webView = new WebView(this);
+                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                  WebSettings settings = webView.getSettings();
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(true);
+                  settings.setAllowFileAccessFromFileURLs(true);
+                  settings.setAllowUniversalAccessFromFileURLs(true);
+                  settings.setMediaPlaybackRequiresUserGesture(false);
+
+                  webView.setWebViewClient(new WebViewClient());
+                  setContentView(webView);
+                  webView.loadUrl("file:///android_asset/index.html");
+              }
+          }
+          EOF
+
+      - name: 5. Compilar y firmar APK directamente con Android SDK (Sin Gradle)
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
+          PLATFORM=$(ls -d $ANDROID_HOME/platforms/android-* | tail -n 1)
 
-      - name: 7. Subir el APK a GitHub Artifacts
+          mkdir -p build/obj build/dex build/apk
+
+          # Compilar Java a bytecode
+          javac -source 1.8 -target 1.8 -bootclasspath "$PLATFORM/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
+
+          # Convertir .class a classes.dex con d8
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM/android.jar" --output build/dex build/obj/com/velquiquiros/stf/*.class
+
+          # Empaquetar manifiesto y assets con aapt2
+          "$BUILD_TOOLS/aapt2" link -o build/apk/unsigned.apk \
+            -I "$PLATFORM/android.jar" \
+            --manifest build/AndroidManifest.xml \
+            -A build/assets
+
+          # Añadir classes.dex dentro del APK
+          cd build/dex && zip -u ../apk/unsigned.apk classes.dex && cd ../..
+
+          # Alinear APK con zipalign
+          "$BUILD_TOOLS/zipalign" -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
+
+          # Generar llave temporal y firmar APK con apksigner
+          keytool -genkeypair -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --out build/sonic_the_fighters_mali.apk build/apk/aligned.apk
+
+      - name: 6. Subir APK a GitHub Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: sonic_the_fighters_MaliG57_${{ github.event.inputs.graphics_backend || 'vulkan' }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: build/sonic_the_fighters_mali.apk
           retention-days: 30
