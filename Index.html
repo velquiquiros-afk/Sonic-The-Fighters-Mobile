@@ -1,1 +1,18 @@
+<style>
+  /* Oculta enlaces a GitHub */
+  a[href*="github.com"], 
+  [id*="github" i], 
+  [class*="github" i],
+  /* Oculta botones e iconos de Menú y Pausa */
+  [id*="menu" i], 
+  [class*="menu" i], 
+  [id*="pause" i], 
+  [class*="pause" i],
+  button[title*="Menu" i],
+  button[title*="Pause" i] {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+  }
+</style>
 
