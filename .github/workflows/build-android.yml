@@ -1,195 +1,31 @@
-name: Build Sonic Fighters (Mali-G57 MC2 Pro ZIP)
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build-android:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          java-version: '21'
-          distribution: 'temurin'
-
-      - name: Configure Pre-installed Android SDK
+      - name: Optimize WebView & Memory Footprint (Mali-G57 MC2)
         run: |
-          echo "ANDROID_HOME=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          echo "ANDROID_SDK_ROOT=/usr/local/lib/android/sdk" >> $GITHUB_ENV
-          yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
-          /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          MAIN_ACT=$(find app-build/android/app/src/main/java -name "MainActivity.java")
+          # Inyectar limpieza agresiva de caché RAM y aceleración de hilo de renderizado
+          sed -i 's/settings.setCacheMode(WebSettings.LOAD_DEFAULT);/settings.setCacheMode(WebSettings.LOAD_NO_CACHE); webView.clearCache(true);/g' "$MAIN_ACT"
+          
+          # Optimizar manifiesto para evitar reinicios por cambios de teclado/pantalla
+          MANIFEST="app-build/android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:configChanges="[^"]*"/android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"/g' "$MANIFEST"
 
-      - name: Build Capacitor & Inject Mali-G57 MC2 Optimizer
+      - name: Build, Zipalign & Package ZIP
         run: |
-          mkdir -p app-build/www
-          cd app-build
-          npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
-          echo "<html><body style='background:#000'></body></html>" > www/index.html
-          npx cap init "Sonic Fighters Mali-G57" "com.velquiquiros.sonicthefighters" --web-dir=www
-          npx cap add android
+          cd app-build/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          
+          # Alinear el APK en memoria (Zipalign) para carga rápida en RAM
+          /usr/local/lib/android/sdk/build-tools/34.0.0/zipalign -v -p 4 \
+            app/build/outputs/apk/debug/app-debug.apk \
+            ../../SonicFighters-MaliG57-Ultra.apk
+            
+          cd ../..
+          zip -9 -r SonicFighters-MALI-G57-MC2-Pro.zip SonicFighters-MaliG57-Ultra.apk
 
-          cat << 'EOF' > capacitor.config.json
-          {
-            "appId": "com.velquiquiros.sonicthefighters",
-            "appName": "Sonic Fighters Mali-G57",
-            "webDir": "www",
-            "server": {
-              "url": "https://sonicthefighte.rs",
-              "cleartext": true
-            }
-          }
-          EOF
-          npx cap sync android
-
-          cat << 'EOF' > mali_ui.js
-          (function(){
-            if(window.__maliOk) return;
-            window.__maliOk = true;
-            const cfg = window.__MALI_CFG__ || {api:'opengl',res:'744x576',sm:true,fp16:true,lat:true,cap:60};
-            let API=cfg.api, RES=cfg.res, SM=cfg.sm, FP16=cfg.fp16, LAT=cfg.lat, CAP=cfg.cap;
-            Object.defineProperty(window,'devicePixelRatio',{get:()=>1.25});
-
-            const oRAF = window.requestAnimationFrame;
-            let lT = 0;
-            window.requestAnimationFrame = cb => oRAF.call(window, n => {
-              if(CAP < 60 && (n - lT) < (1000/CAP - 2)){ window.requestAnimationFrame(cb); return; }
-              lT = n; cb(n);
-            });
-
-            const oGC = HTMLCanvasElement.prototype.getContext;
-            HTMLCanvasElement.prototype.getContext = function(t, a){
-              if(t==='webgl'||t==='webgl2'||t==='experimental-webgl'){
-                a = Object.assign({}, a, {
-                  antialias:false, alpha:false, depth:true, stencil:false,
-                  preserveDrawingBuffer:false, powerPreference:'high-performance', desynchronized:LAT
-                });
-                window.__cv = this;
-                applyC(this);
-                const gl = oGC.call(this, t, a);
-                if(gl && FP16 && gl.shaderSource){
-                  const oSS = gl.shaderSource;
-                  gl.shaderSource = function(s, c){
-                    if(typeof c === 'string') c = c.replace(/precision\s+highp\s+float/g, 'precision mediump float');
-                    return oSS.call(this, s, c);
-                  };
-                }
-                return gl;
-              }
-              return oGC.call(this, t, a);
-            };
-
-            function applyC(c){
-              if(!c) return;
-              const p = RES.split('x');
-              c.width = +p[0]; c.height = +p[1];
-              c.style.imageRendering = SM ? 'auto' : 'pixelated';
-            }
-
-            window.addEventListener('DOMContentLoaded', () => {
-              const b = document.createElement('button');
-              b.innerText = API.toUpperCase() + ' | 60 FPS';
-              b.style.cssText = 'position:fixed;top:8px;left:8px;z-index:99999;background:#0d47a1;color:#fff;border:1px solid #42a5f5;border-radius:6px;padding:6px 10px;font:bold 11px monospace;';
-              document.body.appendChild(b);
-
-              let f=0, lS=performance.now();
-              function tF(n){ f++; if(n-lS>=1000){ b.innerText=API.toUpperCase()+' | '+f+' FPS'; f=0; lS=n; } oRAF.call(window,tF); }
-              oRAF.call(window,tF);
-
-              const p = document.createElement('div');
-              p.style.cssText = 'display:none;position:fixed;top:40px;left:8px;z-index:99999;background:#0c121c;color:#fff;border:1px solid #42a5f5;border-radius:8px;padding:12px;width:275px;font:12px sans-serif;';
-              const addS = (l,o,v) => {
-                const d = document.createElement('div'); d.innerText = l; p.appendChild(d);
-                const s = document.createElement('select'); s.style.cssText = 'width:100%;margin:4px 0 8px;background:#1e293b;color:#fff;padding:5px;';
-                o.forEach(x => { const op = document.createElement('option'); op.value=x[0]; op.innerText=x[1]; if(String(x[0])===String(v)) op.selected=true; s.appendChild(op); });
-                p.appendChild(s); return s;
-              };
-              const addC = (l,v) => {
-                const lb = document.createElement('label'); lb.style.cssText = 'display:block;margin-bottom:8px;';
-                const c = document.createElement('input'); c.type='checkbox'; c.checked=v; lb.appendChild(c); lb.appendChild(document.createTextNode(' '+l));
-                p.appendChild(lb); return c;
-              };
-
-              const sA = addS('1. API Grafica (Reinicia):', [['opengl','OpenGL ES 3.2 (Estable)'],['vulkan','Vulkan 1.3 (Baja Carga CPU)']], API);
-              const sR = addS('2. Resolucion Mali-G57:', [['496x384','496x384 (Arcade - 60 FPS)'],['744x576','744x576 (1.5x HD - Recomendado)'],['992x768','992x768 (2x Max Valhall)']], RES);
-              const sF = addS('3. Limite FPS / Termico:', [[60,'60 FPS (Fluidez Total)'],[30,'30 FPS (Ahorro Bateria)']], CAP);
-              const cP = addC('Shaders FP16 (2x Velocidad)', FP16);
-              const cL = addC('Desynchronized (Cero Input Lag)', LAT);
-              const cS = addC('Filtrado Bilineal (Sin CRT)', SM);
-
-              const ap = document.createElement('button'); ap.innerText = 'APLICAR Y GUARDAR';
-              ap.style.cssText = 'width:100%;padding:7px;background:#1976d2;color:#fff;border:none;border-radius:4px;font-weight:bold;';
-              p.appendChild(ap); document.body.appendChild(p);
-
-              b.onclick = () => { p.style.display = p.style.display==='none' ? 'block' : 'none'; };
-              ap.onclick = () => {
-                RES=sR.value; CAP=+sF.value; FP16=cP.checked; LAT=cL.checked; SM=cS.checked;
-                applyC(window.__cv);
-                if(window.MaliAndroid) window.MaliAndroid.save(sA.value, RES, SM, FP16, LAT, CAP);
-                p.style.display = 'none';
-              };
-            });
-          })();
-          EOF
-
-          B64_JS=$(base64 -w 0 mali_ui.js)
-          MAIN_ACT=$(find android/app/src/main/java -name "MainActivity.java")
-          cat << EOF > "$MAIN_ACT"
-          package com.velquiquiros.sonicthefighters;
-
-          import android.content.SharedPreferences;
-          import android.graphics.Bitmap;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.util.Base64;
-          import android.view.View;
-          import android.view.WindowManager;
-          import android.webkit.JavascriptInterface;
-          import android.webkit.WebResourceRequest;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import com.getcapacitor.BridgeActivity;
-          import com.getcapacitor.BridgeWebViewClient;
-
-          public class MainActivity extends BridgeActivity {
-              private SharedPreferences prefs;
-
-              @Override
-              public void onCreate(Bundle savedInstanceState) {
-                  prefs = getSharedPreferences("MaliG57ProPrefs", MODE_PRIVATE);
-                  String apiBackend = prefs.getString("gpu_api", "opengl");
-                  if ("vulkan".equals(apiBackend) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      try { WebView.setDataDirectorySuffix("vulkan_mode"); } catch (Exception ignored) {}
-                  }
-                  super.onCreate(savedInstanceState);
-                  getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  getWindow().getDecorView().setSystemUiVisibility(
-                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-
-                      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                      | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                  );
-                  WebView webView = this.bridge.getWebView();
-                  webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                      webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-                  }
-                  WebSettings settings = webView.getSettings();
-                  settings.setJavaScriptEnabled(true);
-                  settings.setDomStorageEnabled(true);
-                  settings.setCacheMode(WebSettings.LOAD_DEFAULT);
-                  settings.setMediaPlaybackRequiresUserGesture(false);
-                  webView.addJavascriptInterface(new MaliBridge(), "MaliAndroid");
-
-                  final String cfgJson = String.format(
-                      "window.__MALI_CFG__={api:'%s',res:'%s',sm:%b,fp16:%b,lat:%b,cap:%d};",
-                      apiBackend, prefs.getString("res_mode", "744x576"),
-                      prefs.getBoolean("smooth_filter", true), prefs.getBoolean("fp16_shaders", true),
+      - name: Upload ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SonicFighters-MALI-G57-MC2-Pro-ZIP
+          path: SonicFighters-MALI-G57-MC2-Pro.zip
+          if-no-files-found: error
+          retention-days: 30
