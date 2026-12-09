@@ -1,4 +1,4 @@
-name: Build Sonic Fighters (Mali-G57 MC2 - OpenGL & Vulkan)
+name: Build Sonic Fighters (Mali-G57 MC2 Pro Optimizer)
 
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
           yes | /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --licenses || true
           /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Build Capacitor & Inject Mali-G57 MC2 Backend
+      - name: Build Capacitor & Inject Mali-G57 MC2 Pro Suite
         run: |
           mkdir -p app-build/www
           cd app-build
@@ -75,7 +75,7 @@ jobs:
 
               @Override
               public void onCreate(Bundle savedInstanceState) {
-                  prefs = getSharedPreferences("MaliG57Prefs", MODE_PRIVATE);
+                  prefs = getSharedPreferences("MaliG57ProPrefs", MODE_PRIVATE);
                   String apiBackend = prefs.getString("gpu_api", "opengl");
 
                   if ("vulkan".equals(apiBackend) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -113,6 +113,9 @@ jobs:
 
                   final String currentRes = prefs.getString("res_mode", "744x576");
                   final boolean smoothFilter = prefs.getBoolean("smooth_filter", true);
+                  final boolean fp16Shaders = prefs.getBoolean("fp16_shaders", true);
+                  final boolean lowLatency = prefs.getBoolean("low_latency", true);
+                  final int fpsCap = prefs.getInt("fps_cap", 60);
 
                   final String maliScript =
                       "(function() {" +
@@ -121,7 +124,23 @@ jobs:
                       "  const API_MODE = '" + apiBackend + "';" +
                       "  let RES_MODE = '" + currentRes + "';" +
                       "  let SMOOTH = " + smoothFilter + ";" +
+                      "  let FP16 = " + fp16Shaders + ";" +
+                      "  let LOW_LAT = " + lowLatency + ";" +
+                      "  let FPS_CAP = " + fpsCap + ";" +
                       "  Object.defineProperty(window, 'devicePixelRatio', { get: function() { return 1.25; } });" +
+
+                      "  const origRAF = window.requestAnimationFrame;" +
+                      "  let lastFrameTime = 0;" +
+                      "  window.requestAnimationFrame = function(cb) {" +
+                      "    return origRAF.call(window, function(now) {" +
+                      "      if (FPS_CAP < 60 && (now - lastFrameTime) < (1000 / FPS_CAP - 2)) {" +
+                      "        window.requestAnimationFrame(cb);" +
+                      "        return;" +
+                      "      }" +
+                      "      lastFrameTime = now;" +
+                      "      cb(now);" +
+                      "    });" +
+                      "  };" +
 
                       "  const origGetContext = HTMLCanvasElement.prototype.getContext;" +
                       "  HTMLCanvasElement.prototype.getContext = function(type, attrs) {" +
@@ -133,10 +152,21 @@ jobs:
                       "        stencil: false," +
                       "        preserveDrawingBuffer: false," +
                       "        powerPreference: 'high-performance'," +
-                      "        desynchronized: true" +
+                      "        desynchronized: LOW_LAT" +
                       "      });" +
                       "      window.__gameCanvas = this;" +
                       "      applyMaliCanvas(this);" +
+                      "      const gl = origGetContext.call(this, type, attrs);" +
+                      "      if (gl && FP16 && gl.shaderSource) {" +
+                      "        const origShaderSource = gl.shaderSource;" +
+                      "        gl.shaderSource = function(shader, src) {" +
+                      "          if (typeof src === 'string') {" +
+                      "            src = src.replace(/precision\\s+highp\\s+float/g, 'precision mediump float');" +
+                      "          }" +
+                      "          return origShaderSource.call(this, shader, src);" +
+                      "        };" +
+                      "      }" +
+                      "      return gl;" +
                       "    }" +
                       "    return origGetContext.call(this, type, attrs);" +
                       "  };" +
@@ -151,32 +181,21 @@ jobs:
 
                       "  window.addEventListener('DOMContentLoaded', () => {" +
                       "    const btn = document.createElement('button');" +
-                      "    btn.innerText = 'MALI-G57 (' + API_MODE.toUpperCase() + ')';" +
-                      "    btn.style.cssText = 'position:fixed;top:8px;left:8px;z-index:99999;background:#0d47a1;color:#fff;border:1px solid #42a5f5;border-radius:6px;padding:6px 10px;font-size:11px;font-family:sans-serif;font-weight:bold;opacity:0.85;';" +
+                      "    btn.innerText = 'MALI-G57 | 60 FPS';" +
+                      "    btn.style.cssText = 'position:fixed;top:8px;left:8px;z-index:99999;background:#0d47a1;color:#fff;border:1px solid #42a5f5;border-radius:6px;padding:6px 10px;font-size:11px;font-family:monospace;font-weight:bold;opacity:0.9;';" +
                       "    document.body.appendChild(btn);" +
 
-                      "    const panel = document.createElement('div');" +
-                      "    panel.style.cssText = 'display:none;position:fixed;top:42px;left:8px;z-index:99999;background:rgba(15,20,30,0.95);color:#fff;border:1px solid #42a5f5;border-radius:8px;padding:12px;width:270px;font-family:sans-serif;font-size:12px;box-shadow:0 4px 15px rgba(0,0,0,0.8);';" +
-                      "    panel.innerHTML = `" +
-                      "      <div style='font-weight:bold;color:#42a5f5;margin-bottom:8px;border-bottom:1px solid #333;padding-bottom:4px;'>Ajustes Hardware Mali-G57 MC2</div>" +
-                      "      <label style='display:block;margin-bottom:4px;'>API Gráfica (Reinicia App):</label>" +
-                      "      <select id='mali_api' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
-                      "        <option value='opengl' \${API_MODE==='opengl'?'selected':''}>OpenGL ES 3.2 (Estable / ANGLE)</option>" +
-                      "        <option value='vulkan' \${API_MODE==='vulkan'?'selected':''}>Vulkan 1.3 (Baja Latencia)</option>" +
-                      "      </select>" +
-                      "      <label style='display:block;margin-bottom:4px;'>Resolución Interna (2 Cores Valhall):</label>" +
-                      "      <select id='mali_res' style='width:100%;padding:5px;margin-bottom:10px;background:#1e293b;color:#fff;border:1px solid #475569;'>" +
-                      "        <option value='496x384' \${RES_MODE==='496x384'?'selected':''}>496×384 (Arcade Nativo - 60 FPS)</option>" +
-                      "        <option value='744x576' \${RES_MODE==='744x576'?'selected':''}>744×576 (1.5x HD - Recomendado)</option>" +
-                      "        <option value='992x768' \${RES_MODE==='992x768'?'selected':''}>992×768 (2x Límite Mali-G57)</option>" +
-                      "      </select>" +
-                      "      <label style='display:flex;align-items:center;margin-bottom:12px;cursor:pointer;'>" +
-                      "        <input type='checkbox' id='mali_smooth' \${SMOOTH?'checked':''} style='margin-right:6px;'> Suavizado Bilineal (Sin Shader CRT)" +
-                      "      </label>" +
-                      "      <button id='mali_apply' style='width:100%;padding:7px;background:#1976d2;color:#fff;border:none;border-radius:4px;font-weight:bold;cursor:pointer;'>APLICAR AHORA</button>" +
-                      "    `;" +
-                      "    document.body.appendChild(panel);" +
+                      "    let frames = 0, lastSec = performance.now();" +
+                      "    function tickFps(now) {" +
+                      "      frames++;" +
+                      "      if (now - lastSec >= 1000) {" +
+                      "        btn.innerText = API_MODE.toUpperCase() + ' | ' + frames + ' FPS';" +
+                      "        frames = 0; lastSec = now;" +
+                      "      }" +
+                      "      origRAF.call(window, tickFps);" +
+                      "    }" +
+                      "    origRAF.call(window, tickFps);" +
 
-                      "    btn.onclick = () => { panel.style.display = panel.style.display === 'none' ? 'block' : 'none'; };" +
-                      "    document.getElementById('mali_apply').onclick = () => {" +
-                      "      const newApi = document.getElementById('mali_api').value;" +
+                      "    const panel = document.createElement('div');" +
+                      "    panel.style.cssText = 'display:none;position:fixed;top:40px;left:8px;z-index:99999;background:rgba(12,18,28,0.96);color:#fff;border:1px solid #42a5f5;border-radius:8px;padding:12px;width:290px;max-height:82vh;overflow-y:auto;font-family:sans-serif;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,0.85);';" +
+                      "    panel.innerHTML = `" +
