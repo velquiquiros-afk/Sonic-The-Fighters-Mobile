@@ -188,18 +188,20 @@ jobs:
           }
           EOF
 
-      - name: 5. Compilar y firmar APK con Android SDK
-        run: |
-          BT=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
-          PL=$(ls -d $ANDROID_HOME/platforms/android-* | tail -n 1)
+            - name: 5. Compilar y firmar APK con Android SDK
+              run: |
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
+          PL=$(ls -d $ANDROID_HOME/platforms/android-* | sort -V | tail -n 1)
           mkdir -p build/obj build/dex build/apk
-          javac -source 1.8 -target 1.8 -bootclasspath "$PL/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
-          "$BT/d8" --lib "$PL/android.jar" --output build/dex build/obj/com/velquiquiros/stf/*.class
+
+          javac --release 8 -cp "$PL/android.jar" -d build/obj build/src/com/velquiquiros/stf/MainActivity.java
+          "$BT/d8" --lib "$PL/android.jar" --output build/dex $(find build/obj -name "*.class")
           "$BT/aapt2" link -o build/apk/unsigned.apk -I "$PL/android.jar" --manifest build/AndroidManifest.xml -A build/assets
           cd build/dex && zip -u ../apk/unsigned.apk classes.dex && cd ../..
           "$BT/zipalign" -f -p 4 build/apk/unsigned.apk build/apk/aligned.apk
           keytool -genkeypair -v -keystore build/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           "$BT/apksigner" sign --ks build/debug.keystore --ks-pass pass:android --out build/sonic_the_fighters_clean.apk build/apk/aligned.apk
+
 
       - name: 6. Subir APK a GitHub Artifacts
         uses: actions/upload-artifact@v4
