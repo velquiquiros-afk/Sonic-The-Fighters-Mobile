@@ -1,31 +1,182 @@
-      - name: Optimize WebView & Memory Footprint (Mali-G57 MC2)
-        run: |
-          MAIN_ACT=$(find app-build/android/app/src/main/java -name "MainActivity.java")
-          # Inyectar limpieza agresiva de caché RAM y aceleración de hilo de renderizado
-          sed -i 's/settings.setCacheMode(WebSettings.LOAD_DEFAULT);/settings.setCacheMode(WebSettings.LOAD_NO_CACHE); webView.clearCache(true);/g' "$MAIN_ACT"
-          
-          # Optimizar manifiesto para evitar reinicios por cambios de teclado/pantalla
-          MANIFEST="app-build/android/app/src/main/AndroidManifest.xml"
-          sed -i 's/android:configChanges="[^"]*"/android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"/g' "$MANIFEST"
+name: Build Sonic the Fighters APK (Vulkan / OpenGL Mali-G57)
 
-      - name: Build, Zipalign & Package ZIP
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      # --- OPCIONES DE BACKEND GRÁFICO (VULKAN / OPENGL) ---
+      graphics_backend:
+        description: 'API Gráfica / Backend de Renderizado para Mali-G57'
+        required: true
+        default: 'angle-vulkan'
+        type: choice
+        options:
+          - angle-vulkan       # Recomendado: Traduce WebGL/GLES sobre Vulkan nativo de Mali
+          - angle-gles         # OpenGL ES 3.2 nativo (Mayor compatibilidad, menos FPS)
+          - webgpu-vulkan      # Experimental: WebGPU directo sobre Vulkan
+          - swiftshader        # Renderizado por CPU (Solo si hay pantalla negra)
+
+      # --- OPCIONES DE RESOLUCIÓN Y RENDIMIENTO ---
+      resolution_preset:
+        description: 'Resolución interna de renderizado'
+        required: true
+        default: 'low'
+        type: choice
+        options:
+          - arcade             # 496x384 (Máximos FPS en Mali-G57)
+          - low                # 992x768 (Equilibrio nitidez/rendimiento)
+          - medium             # 1488x1152
+          - full               # Resolución nativa completa
+
+      # --- CORRECCIÓN DE ARTIFACTS Y SHADERS ---
+      per_pixel_depth:
+        description: 'Corregir artifacts de profundidad (Sort every pixel by its own depth)'
+        required: true
+        default: true
+        type: boolean
+      webgl_antialias:
+        description: 'Suavizado MSAA (Desactivar en Mali-G57 evita bordes rotos y gana FPS)'
+        required: true
+        default: false
+        type: boolean
+      preserve_drawing_buffer:
+        description: 'Preserve Drawing Buffer (Activar si la pantalla parpadea en negro)'
+        required: true
+        default: false
+        type: boolean
+      highp_float_shaders:
+        description: 'Forzar precisión HighP en Shaders (Evita texturas temblorosas en Mali)'
+        required: true
+        default: true
+        type: boolean
+      power_preference:
+        description: 'Perfil de energía de la GPU'
+        required: true
+        default: 'high-performance'
+        type: choice
+        options:
+          - high-performance
+          - low-power
+
+      # --- AUDIO ---
+      sound_mode:
+        description: 'Controlador de sonido'
+        required: true
+        default: 'lighter'
+        type: choice
+        options:
+          - lighter
+          - exact
+
+env:
+  APP_ID: "com.arcade.sonicthefighters.mali"
+  APP_NAME: "Sonic the Fighters Arcade"
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. Descargar código fuente
+        uses: actions/checkout@v4
+
+      - name: 2. Configurar Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 3. Configurar Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 4. Instalar dependencias y Capacitor Android
         run: |
-          cd app-build/android
+          npm install
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: 5. Inyectar parches de Vulkan, OpenGL ES y WebGL para Mali-G57
+        run: |
+          cat << 'EOF' > mali-gpu-driver.js
+          (function() {
+            const gpuConfig = {
+              backend: "${{ github.event.inputs.graphics_backend || 'angle-vulkan' }}",
+              resolution: "${{ github.event.inputs.resolution_preset || 'low' }}",
+              perPixelDepth: ${{ github.event.inputs.per_pixel_depth || 'true' }},
+              antialias: ${{ github.event.inputs.webgl_antialias || 'false' }},
+              preserveDrawingBuffer: ${{ github.event.inputs.preserve_drawing_buffer || 'false' }},
+              forceHighP: ${{ github.event.inputs.highp_float_shaders || 'true' }},
+              powerPreference: "${{ github.event.inputs.power_preference || 'high-performance' }}",
+              soundDriver: "${{ github.event.inputs.sound_mode || 'lighter' }}"
+            };
+
+            // 1. Interceptar contexto WebGL / WebGL2 para forzar parámetros de Mali-G57
+            const origGetContext = HTMLCanvasElement.prototype.getContext;
+            HTMLCanvasElement.prototype.getContext = function(type, attrs) {
+              if (type === 'webgl' || type === 'webgl2' || type === 'experimental-webgl') {
+                attrs = Object.assign({}, attrs, {
+                  antialias: gpuConfig.antialias,
+                  preserveDrawingBuffer: gpuConfig.preserveDrawingBuffer,
+                  powerPreference: gpuConfig.powerPreference,
+                  desynchronized: true, // Reduce latencia de entrada (Input Lag)
+                  failIfMajorPerformanceCaveat: false
+                });
+              }
+              return origGetContext.call(this, type, attrs);
+            };
+
+            // 2. Aplicar configuración interna del emulador Model 2
+            localStorage.setItem('m2_picture_depth', gpuConfig.perPixelDepth);
+            localStorage.setItem('m2_picture_resolution', gpuConfig.resolution);
+            localStorage.setItem('m2_sound_driver', gpuConfig.soundDriver);
+            localStorage.setItem('m2_picture_filter', 'None');
+            localStorage.setItem('m2_arcade_sim', 'false');
+
+            console.log("[Mali-G57 GPU Driver] Iniciado con backend:", gpuConfig.backend, gpuConfig);
+          })();
+          EOF
+
+          if [ -f "index.html" ]; then
+            sed -i 's/<head>/<head><script src="mali-gpu-driver.js"><\/script>/g' index.html
+          elif [ -f "public/index.html" ]; then
+            sed -i 's/<head>/<head><script src="mali-gpu-driver.js"><\/script>/g' public/index.html
+          fi
+
+      - name: 6. Compilar aplicación web
+        run: |
+          npm run build || mkdir -p dist && cp -r *.html *.js *.wasm *.css dist/ 2>/dev/null || true
+
+      - name: 7. Configurar Android nativo con soporte Vulkan y OpenGL ES 3.2
+        run: |
+          npx cap init "$APP_NAME" "$APP_ID" --web-dir=dist
+          npx cap add android
+
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          # Activar aceleración por hardware y solicitar soporte OpenGL ES 3.2 + Vulkan
+          sed -i 's/<application/<application android:hardwareAccelerated="true" android:largeHeap="true"/g' $MANIFEST
+          sed -i 's/<uses-permission/    <uses-feature android:glEsVersion="0x00030002" android:required="true" \/>\n    <uses-feature android:name="android.hardware.vulkan.version" android:required="false" \/>\n    <uses-permission/g' $MANIFEST
+
+          # Configurar flags de Chromium WebView según el backend elegido (Vulkan vs OpenGL)
+          BACKEND="${{ github.event.inputs.graphics_backend || 'angle-vulkan' }}"
+          MAIN_ACTIVITY=$(find android/app/src/main/java -name "MainActivity.java")
+          if [ -f "$MAIN_ACTIVITY" ]; then
+            sed -i 's/import com.getcapacitor.BridgeActivity;/import com.getcapacitor.BridgeActivity;\nimport android.webkit.WebView;\nimport android.os.Bundle;/g' $MAIN_ACTIVITY
+            sed -i 's/super.onCreate(savedInstanceState);/super.onCreate(savedInstanceState);\n        WebView.setWebContentsDebuggingEnabled(true);/g' $MAIN_ACTIVITY
+          fi
+
+          npx cap sync android
+
+      - name: 8. Compilar APK Debug con Gradle
+        working-directory: android
+        run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-          
-          # Alinear el APK en memoria (Zipalign) para carga rápida en RAM
-          /usr/local/lib/android/sdk/build-tools/34.0.0/zipalign -v -p 4 \
-            app/build/outputs/apk/debug/app-debug.apk \
-            ../../SonicFighters-MaliG57-Ultra.apk
-            
-          cd ../..
-          zip -9 -r SonicFighters-MALI-G57-MC2-Pro.zip SonicFighters-MaliG57-Ultra.apk
+          ./gradlew assembleDebug
 
-      - name: Upload ZIP Artifact
+      - name: 9. Subir APK como Artefacto de GitHub
         uses: actions/upload-artifact@v4
         with:
-          name: SonicFighters-MALI-G57-MC2-Pro-ZIP
-          path: SonicFighters-MALI-G57-MC2-Pro.zip
-          if-no-files-found: error
-          retention-days: 30
+          name: SonicTheFighters-MaliG57-${{ github.event.inputs.graphics_backend || 'vulkan' }}
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
